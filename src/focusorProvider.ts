@@ -281,6 +281,16 @@ export class FocusorProvider implements vscode.TreeDataProvider<FocusorItem> {
 	}
 
 	/**
+	 * Paths of the repos the Changes view shows now, in the same order.
+	 * Đường dẫn các repo tab Changes đang hiện, cùng thứ tự.
+	 */
+	getVisibleRepoPaths(): string[] {
+		return this.getRepoNodes()
+			.filter((node) => node.itemType === FocusorItemType.Repo)
+			.map((node) => node.repoPath!);
+	}
+
+	/**
 	 * Build repo nodes for all repos with changes that are not hidden.
 	 * Sorted by workspace folder order. Inserts separators between repos.
 	 */
@@ -920,17 +930,17 @@ export class FocusorProvider implements vscode.TreeDataProvider<FocusorItem> {
 
 		// Determine if the file is staged or unstaged
 		let isStaged: boolean | undefined = undefined;
-		const stagedChanges = this.gitService.getStagedChanges(repo);
-		if (stagedChanges.some(c => c.uri.fsPath === fsPath)) {
+		let change = this.gitService.getStagedChanges(repo).find(c => c.uri.fsPath === fsPath);
+		if (change) {
 			isStaged = true;
 		} else {
-			const unstagedChanges = this.gitService.getUnstagedChanges(repo);
-			if (unstagedChanges.some(c => c.uri.fsPath === fsPath)) {
+			change = this.gitService.getUnstagedChanges(repo).find(c => c.uri.fsPath === fsPath);
+			if (change) {
 				isStaged = false;
 			}
 		}
 
-		if (isStaged === undefined) {
+		if (!change) {
 			// Not a changed file tracked by focusor
 			return;
 		}
@@ -949,7 +959,7 @@ export class FocusorProvider implements vscode.TreeDataProvider<FocusorItem> {
 			vscode.TreeItemCollapsibleState.None,
 			repo.rootUri.fsPath,
 			fsPath,
-			undefined,
+			change.status, // part of the id when splitStaged is off / là một phần của id khi tắt splitStaged
 			undefined,
 			isStaged
 		);

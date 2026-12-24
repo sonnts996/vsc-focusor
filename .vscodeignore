@@ -1,8 +1,10 @@
 .vscode/**
 .vscode-test/**
+.local-docs/**
 src/**
 **/*.ts
 **/*.map
+**/*.tsbuildinfo
 node_modules/**
 .gitignore
 tsconfig.json

@@ -3,6 +3,7 @@
     "module": "commonjs",
     "target": "ES2020",
     "outDir": "out",
+    "tsBuildInfoFile": "out/extension.tsbuildinfo",
     "lib": ["ES2020"],
     "sourceMap": true,
     "rootDir": "src",
@@ -12,5 +13,5 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true
   },
-  "exclude": ["node_modules", ".vscode-test"]
+  "exclude": ["node_modules", ".vscode-test", "src/webview"]
 }

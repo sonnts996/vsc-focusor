@@ -107,6 +107,17 @@ export function renderStrikethroughLabel(label: string): string {
 	return Array.from(label).map((char) => `${char}\u0336`).join('');
 }
 
+export type ChangeGroup = 'staged' | 'unstaged';
+
+/**
+ * Tell the group from the status, for items whose isStaged is undefined because splitStaged is off.
+ * Nhận biết nhóm theo status, cho item có isStaged là undefined do tắt splitStaged.
+ */
+export function getChangeGroup(status: Status): ChangeGroup {
+	// 0-4 are the INDEX_* values in git.d.ts / 0-4 là các giá trị INDEX_* trong git.d.ts
+	return (status as number) <= 4 ? 'staged' : 'unstaged';
+}
+
 /**
  * Represents a node in the Focusor tree view — either a repo header or a changed file.
  */
@@ -165,7 +176,13 @@ export class FocusorItem extends vscode.TreeItem {
 		if (repoPath) idParts.push(repoPath);
 		if (folderPath) idParts.push(folderPath);
 		if (filePath) idParts.push(filePath);
-		if (isStaged !== undefined) idParts.push(isStaged ? 'staged' : 'unstaged');
+		if (isStaged !== undefined) {
+			idParts.push(isStaged ? 'staged' : 'unstaged');
+		} else if (itemType === FocusorItemType.File && fileStatus !== undefined) {
+			// A file can be listed twice with splitStaged off, and ids must be unique
+			// Tắt splitStaged thì một file có thể xuất hiện hai lần, trong khi id không được trùng
+			idParts.push(getChangeGroup(fileStatus));
+		}
 		this.id = idParts.join('::');
 	}
 }

@@ -13,6 +13,30 @@ Focus on what changed — easily filter and view git changes across your workspa
 - **Source Control Integration:** Open changed files directly or jump straight to the built-in Source Control view for any repository.
 - **Stage and Discard:** Quickly stage or discard changes directly from the tree view.
 - **Auto-refresh:** Keeps track of your git changes automatically.
+- **Compare page:** Read the diffs of many files and repositories in one read-only tab.
+
+## Compare Page
+
+Open it in one of three ways:
+- The compare button in the title bar of the Changes view: all changes of every repository shown there.
+- The compare button on a repository: all changes of that repository.
+- `Focusor: Compare Changes` in the Command Palette: an empty page where you choose what to compare.
+
+Opening a comparison of all changes that already has a tab brings that tab to the front.
+
+Each repository has its own section and its own choice:
+
+| Choice | Shows |
+|---|---|
+| All changes | Files on disk compared with `HEAD`, including untracked files unless `git.untrackedChanges` is `hidden` |
+| Staged | Staged changes compared with `HEAD` |
+| Two branches | What changed in B since it split from A. B can also be the working tree |
+
+- **Edit** changes the choice of a section, and **Add Repository** adds another repository to the page.
+- The page does not update by itself. **Refresh** reads every section again, and **Fetch** fetches all remotes of one repository.
+- Click a file in the tree to jump to its diff. Right-click it and choose **Open local file** to edit it in a new tab.
+- Diffs load as you scroll. Large ones wait for **Load diff**, and files that cannot be shown as text, such as images, have an **Open** button.
+- Side-by-side or inline follows the `diffEditor.renderSideBySide`, `diffEditor.useInlineViewWhenSpaceIsLimited` and `diffEditor.renderSideBySideInlineBreakpoint` settings of VS Code.
 
 ## Settings
 
