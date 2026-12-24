@@ -4,8 +4,15 @@ import { GitService } from './gitService';
 import { FocusorProvider } from './focusorProvider';
 import { FocusorDecorationProvider } from './decorationProvider';
 import { FOCUSOR_DELETED_EMPTY_SCHEME, FocusorItem, FocusorItemType, isDeletedStatus, isNewStatus } from './models';
-import { Change, GitExtension } from './git';
+import { Change, GitExtension, Repository } from './git';
 import { RecentProvider } from './recentProvider';
+import { CompareHost, ComparePanel, CompareRepo } from './compare/comparePanel';
+import { GitDiff } from './compare/gitDiff';
+
+/** Arguments of `focusor.compare`. / Tham số của `focusor.compare`. */
+interface CompareArgs {
+	repoPaths: string[];
+}
 
 export function activate(context: vscode.ExtensionContext) {
 	console.log('Focusor: Activating...');
@@ -179,6 +186,55 @@ export function activate(context: vscode.ExtensionContext) {
 		vscode.commands.registerCommand('focusor.filterRepos', () => {
 			focusorProvider.filterRepos();
 		}),
+	);
+
+	// One instance, so the limit on git processes covers every Compare tab / Chỉ một instance, để giới hạn tiến trình git áp cho mọi tab Compare
+	const gitDiff = new GitDiff(() => gitService.getGitPath());
+
+	const toCompareRepo = (repo: Repository): CompareRepo => {
+		const { rootPath, name } = gitService.getRepoInfo(repo);
+		return { path: rootPath, name, includeUntracked: gitService.showsUntracked(rootPath) };
+	};
+	const compareHost: CompareHost = {
+		extensionUri: context.extensionUri,
+		gitDiff,
+		listRepos: () => gitService.getAllRepositories().map(toCompareRepo).sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path)),
+		onDidChangeRepos: gitService.onDidChange,
+		toGitUri: (filePath, ref) => gitService.toGitUri(filePath, ref),
+		fetch: (repoPath) => gitService.fetch(repoPath),
+	};
+
+	// Compare — the button on a repo passes its tree item, the Command Palette passes nothing
+	// Nút trên repo truyền vào tree item của nó, Command Palette không truyền gì
+	context.subscriptions.push(
+		vscode.commands.registerCommand('focusor.compare', (args?: CompareArgs | FocusorItem) => {
+			if (!args) {
+				ComparePanel.open(compareHost, []);
+				return;
+			}
+			const repoPaths = args instanceof FocusorItem ? [args.repoPath] : args.repoPaths;
+			const changedRepos = gitService.getChangedRepositories();
+			const repos = repoPaths.flatMap((repoPath) => changedRepos.find((repo) => repo.rootUri.fsPath === repoPath) ?? []);
+			if (repos.length === 0) {
+				vscode.window.showInformationMessage('Focusor: No changes to compare.');
+				return;
+			}
+			ComparePanel.open(compareHost, repos.map(toCompareRepo));
+		}),
+	);
+
+	// Menus cannot pass custom arguments, so the title button needs its own command
+	// Menu không truyền được tham số tự chọn, nên nút trên thanh tiêu đề cần lệnh riêng
+	context.subscriptions.push(
+		vscode.commands.registerCommand('focusor.compareVisible', () => {
+			const args: CompareArgs = { repoPaths: focusorProvider.getVisibleRepoPaths() };
+			return vscode.commands.executeCommand('focusor.compare', args);
+		}),
+	);
+
+	// Compare — context menu of a file in the page / Context menu của một file trong trang
+	context.subscriptions.push(
+		vscode.commands.registerCommand('focusor.compare.openLocalFile', ComparePanel.openLocalFile),
 	);
 
 	// Open File — force open in a regular editor (not diff)

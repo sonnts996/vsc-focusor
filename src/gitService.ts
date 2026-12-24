@@ -129,6 +129,48 @@ export class GitService {
 	}
 
 	/**
+	 * Path of the git executable the Git extension uses.
+	 * Đường dẫn file chạy git mà Git extension đang dùng.
+	 */
+	getGitPath(): string | undefined {
+		return this.api?.git.path;
+	}
+
+	/**
+	 * URI of a file as git has it at `ref`; an empty `ref` is the index.
+	 * URI của file theo bản git ở `ref`; `ref` trống là index.
+	 */
+	toGitUri(filePath: string, ref: string): vscode.Uri | undefined {
+		return this.api?.toGitUri(vscode.Uri.file(filePath), ref);
+	}
+
+	/**
+	 * Fetch every remote, because the Compare page offers branches of all of them.
+	 * Goes through the Git extension to use its sign-in.
+	 * Fetch mọi remote, vì trang Compare cho chọn nhánh của tất cả remote.
+	 * Đi qua Git extension để dùng phần đăng nhập của nó.
+	 */
+	async fetch(repoPath: string): Promise<void> {
+		const repo = this.getAllRepositories().find(({ rootUri }) => rootUri.fsPath === repoPath);
+		if (!repo) {
+			throw new Error('The repository is no longer open.');
+		}
+		// Git itself reports success here / Trường hợp này git vẫn báo thành công
+		if (repo.state.remotes.length === 0) {
+			throw new Error('The repository has no remote.');
+		}
+		await repo.fetch({ all: true });
+	}
+
+	/**
+	 * Whether the user keeps untracked files visible for this repo.
+	 * User có đang để hiện file untracked cho repo này không.
+	 */
+	showsUntracked(repoPath: string): boolean {
+		return vscode.workspace.getConfiguration('git', vscode.Uri.file(repoPath)).get<string>('untrackedChanges') !== 'hidden';
+	}
+
+	/**
 	 * Get repos that have at least one change (working tree, index, merge, or untracked).
 	 */
 	getChangedRepositories(): Repository[] {

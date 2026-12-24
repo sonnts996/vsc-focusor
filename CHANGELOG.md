@@ -2,6 +2,18 @@
 
 All notable changes to the "focusor" extension will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Compare page**: A read-only tab with the diffs of many files and repositories.
+  - Opens from the Changes title bar, from a repository, or with `Focusor: Compare Changes`.
+  - Compares all changes, staged changes, or two branches from where they split, chosen per repository.
+  - Has a file tree, an "Open local file" menu, and buttons to edit a section, add a repository, refresh and fetch.
+  - Loads diffs while scrolling, and large ones only on request.
+
+### Fixed
+- Listed files that have both staged and unstaged changes twice in the Changes view when `focusor.changes.splitStaged` is off, instead of dropping one of them.
+
 ## [0.1.1] - 2026-06-19
 
 ### Fixed

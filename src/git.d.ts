@@ -8,6 +8,18 @@
 
 import { Uri, Event, Disposable, ProviderResult, Command } from 'vscode';
 
+export interface Git {
+	readonly path: string;
+}
+
+export interface FetchOptions {
+	remote?: string;
+	ref?: string;
+	all?: boolean;
+	prune?: boolean;
+	depth?: number;
+}
+
 export interface InputBox {
 	value: string;
 }
@@ -136,6 +148,7 @@ export interface Repository {
 
 	status(): Promise<void>;
 	checkout(treeish: string): Promise<void>;
+	fetch(options?: FetchOptions): Promise<void>;
 
 	log(options?: { maxEntries?: number; path?: string }): Promise<Commit[]>;
 	commit(message: string, opts?: { all?: boolean | 'tracked' }): Promise<void>;
@@ -144,6 +157,7 @@ export interface Repository {
 export interface API {
 	readonly state: APIState;
 	readonly onDidChangeState: Event<APIState>;
+	readonly git: Git;
 	readonly repositories: Repository[];
 	readonly onDidOpenRepository: Event<Repository>;
 	readonly onDidCloseRepository: Event<Repository>;
