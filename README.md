@@ -8,7 +8,8 @@ Focus on what changed — easily filter and view git changes across your workspa
 - **Recents History:** Track and quickly jump between your recently opened files, complete with git file statuses. Pin important files to the top.
 - **Split Staged Changes:** Logically separates Staged and Unstaged changes in the tree view for a more native Git experience.
 - **Auto-Reveal:** Automatically syncs the tree views with your currently active editor tab.
-- **Filtering:** Quickly filter which repositories are visible using the "Filter Repositories" menu.
+- **Filtering:** Quickly filter which repositories are visible using the "Filter Repositories" menu, or hide and show one with the button on its row. Hidden repositories stay at the end of the list without their files.
+- **Open in Terminal:** Right-click a repository to open a terminal at its root.
 - **List and Tree views:** Toggle between a flat list of files or a hierarchical tree view of folders.
 - **Source Control Integration:** Open changed files directly or jump straight to the built-in Source Control view for any repository.
 - **Stage and Discard:** Quickly stage or discard changes directly from the tree view.

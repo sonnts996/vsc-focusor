@@ -2,7 +2,7 @@
 
 All notable changes to the "focusor" extension will be documented in this file.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-26
 
 ### Added
 - **Compare page**: A read-only tab with the diffs of many files and repositories.
@@ -10,6 +10,12 @@ All notable changes to the "focusor" extension will be documented in this file.
   - Compares all changes, staged changes, or two branches from where they split, chosen per repository.
   - Has a file tree, an "Open local file" menu, and buttons to edit a section, add a repository, refresh and fetch.
   - Loads diffs while scrolling, and large ones only on request.
+- **Hide/Show Repository**: Buttons on each repository in the Changes view.
+- **Open in Terminal**: A context menu item on a repository that opens a terminal at its root.
+
+### Changed
+- Hidden repositories, including those unchecked in "Filter Repositories", now stay at the end of the Changes view without their files, instead of disappearing.
+- Opened files with the editor VS Code picks for them, so images and other binary files open too.
 
 ### Fixed
 - Listed files that have both staged and unstaged changes twice in the Changes view when `focusor.changes.splitStaged` is off, instead of dropping one of them.

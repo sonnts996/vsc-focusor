@@ -2,7 +2,7 @@
   "name": "focusor",
   "displayName": "Focusor",
   "description": "Focus on what changed — filter and view git changes across your workspace repos",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "publisher": "sonnts996",
   "engines": {
     "vscode": "^1.85.0"
