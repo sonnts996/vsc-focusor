@@ -72,7 +72,7 @@ export class RecentProvider implements vscode.TreeDataProvider<vscode.TreeItem> 
 			vscode.commands.registerCommand('focusor.recents.openDeleted', async (fsPath: string, originalUri: vscode.Uri) => {
 				const openUri = await this.resolveDeletedOpenUri(fsPath, originalUri);
 				// Open deleted recents through Git content when needed. / Mở recent đã xóa qua nội dung Git khi cần.
-				await vscode.window.showTextDocument(openUri, { preview: false });
+				await vscode.commands.executeCommand('vscode.open', openUri, { preview: false });
 			})
 		);
 	}

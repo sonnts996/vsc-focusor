@@ -142,6 +142,10 @@ export class FocusorProvider implements vscode.TreeDataProvider<FocusorItem> {
 		}
 
 		if (element.itemType === FocusorItemType.Repo && element.repoPath) {
+			if (this.hiddenRepos.has(element.repoPath)) {
+				return [];
+			}
+
 			const config = vscode.workspace.getConfiguration('focusor');
 			const splitStaged = config.get<boolean>('changes.splitStaged', true);
 			this.viewMode = config.get<ViewMode>('changes.viewMode', 'tree');
@@ -281,25 +285,32 @@ export class FocusorProvider implements vscode.TreeDataProvider<FocusorItem> {
 	}
 
 	/**
-	 * Paths of the repos the Changes view shows now, in the same order.
-	 * Đường dẫn các repo tab Changes đang hiện, cùng thứ tự.
+	 * Paths of the repos the Changes view shows now, in the same order, without hidden ones.
+	 * Đường dẫn các repo tab Changes đang hiện, cùng thứ tự, không gồm repo ẩn.
 	 */
 	getVisibleRepoPaths(): string[] {
 		return this.getRepoNodes()
-			.filter((node) => node.itemType === FocusorItemType.Repo)
+			.filter((node) => node.itemType === FocusorItemType.Repo && !this.hiddenRepos.has(node.repoPath!))
 			.map((node) => node.repoPath!);
 	}
 
 	/**
-	 * Build repo nodes for all repos with changes that are not hidden.
-	 * Sorted by workspace folder order. Inserts separators between repos.
+	 * Build repo nodes for all repos with changes, including hidden ones.
+	 * Sorted by workspace folder order, with hidden repos last and without children.
+	 * Tạo node cho mọi repo có thay đổi, gồm cả repo ẩn (nằm cuối và không có node con).
 	 */
 	private getRepoNodes(): FocusorItem[] {
 		const changedRepos = this.gitService.getChangedRepositories();
 
-		// Sort repos by workspace folder order
+		// Sort repos by visibility first, then workspace folder order.
 		const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
 		const sortedRepos = [...changedRepos].sort((a, b) => {
+			const hiddenA = this.hiddenRepos.has(a.rootUri.fsPath);
+			const hiddenB = this.hiddenRepos.has(b.rootUri.fsPath);
+			if (hiddenA !== hiddenB) {
+				return hiddenA ? 1 : -1;
+			}
+
 			const indexA = this.getWorkspaceFolderIndex(a.rootUri.fsPath, workspaceFolders);
 			const indexB = this.getWorkspaceFolderIndex(b.rootUri.fsPath, workspaceFolders);
 			return indexA - indexB;
@@ -315,11 +326,7 @@ export class FocusorProvider implements vscode.TreeDataProvider<FocusorItem> {
 
 		for (const repo of sortedRepos) {
 			const rootPath = repo.rootUri.fsPath;
-
-			// Skip hidden repos
-			if (this.hiddenRepos.has(rootPath)) {
-				continue;
-			}
+			const isHidden = this.hiddenRepos.has(rootPath);
 
 			// Add separator between repos (not before the first one)
 			if (visibleCount > 0 && showSeparator) {
@@ -335,16 +342,23 @@ export class FocusorProvider implements vscode.TreeDataProvider<FocusorItem> {
 
 			const info = this.gitService.getRepoInfo(repo);
 			const label = info.name;
-			const description = `${info.branch} · ${info.changesCount} change${info.changesCount !== 1 ? 's' : ''}`;
+			const changesText = `${info.changesCount} change${info.changesCount !== 1 ? 's' : ''}`;
+			const description = isHidden ? `hidden · ${info.branch} · ${changesText}` : `${info.branch} · ${changesText}`;
 
 			const item = new FocusorItem(
 				FocusorItemType.Repo,
 				label,
-				vscode.TreeItemCollapsibleState.Expanded,
+				isHidden ? vscode.TreeItemCollapsibleState.None : vscode.TreeItemCollapsibleState.Expanded,
 				rootPath,
 			);
 			item.description = description;
-			item.tooltip = `${info.name} (${info.branch})\n${rootPath}\n${info.changesCount} change(s)`;
+			item.tooltip = `${info.name} (${info.branch})\n${rootPath}\n${info.changesCount} change(s)${isHidden ? '\nHidden from expanded changes' : ''}`;
+			if (isHidden) {
+				item.contextValue = 'repoHidden';
+				// VS Code keeps the expansion state per id, so a hidden repo needs its own / VS Code giữ trạng thái mở theo id, nên repo ẩn cần id riêng
+				item.id = `repoHidden::${rootPath}`;
+				item.iconPath = new vscode.ThemeIcon('eye-closed', new vscode.ThemeColor('descriptionForeground'));
+			}
 
 			nodes.push(item);
 			visibleCount++;
@@ -910,6 +924,22 @@ export class FocusorProvider implements vscode.TreeDataProvider<FocusorItem> {
 		await this.context.workspaceState.update('focusor.hiddenRepos', Array.from(this.hiddenRepos));
 
 		// Refresh tree
+		this.refresh();
+	}
+
+	/**
+	 * Hide or show a repo directly from its tree row.
+	 */
+	async setRepoVisibility(item: FocusorItem, visible: boolean): Promise<void> {
+		if (!item.repoPath || item.itemType !== FocusorItemType.Repo) { return; }
+
+		if (visible) {
+			this.hiddenRepos.delete(item.repoPath);
+		} else {
+			this.hiddenRepos.add(item.repoPath);
+		}
+
+		await this.context.workspaceState.update('focusor.hiddenRepos', Array.from(this.hiddenRepos));
 		this.refresh();
 	}
 

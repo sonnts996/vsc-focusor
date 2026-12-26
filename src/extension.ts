@@ -112,6 +112,10 @@ export function activate(context: vscode.ExtensionContext) {
 		return undefined;
 	};
 
+	const openFileLikeUri = async (uri: vscode.Uri): Promise<void> => {
+		await vscode.commands.executeCommand('vscode.open', uri, { preview: false });
+	};
+
 	/**
 	 * Open tracked content for deleted files instead of diffing against a missing path.
 	 * Mở nội dung đã track cho file đã xóa thay vì diff với path không tồn tại.
@@ -124,7 +128,7 @@ export function activate(context: vscode.ExtensionContext) {
 			return false;
 		}
 
-		await vscode.window.showTextDocument(originalUri, { preview: false });
+		await openFileLikeUri(originalUri);
 		return true;
 	};
 
@@ -140,7 +144,7 @@ export function activate(context: vscode.ExtensionContext) {
 		}
 
 		if (isNewStatus(item.fileStatus)) {
-			await vscode.window.showTextDocument(vscode.Uri.file(item.filePath), { preview: false });
+			await openFileLikeUri(vscode.Uri.file(item.filePath));
 			return true;
 		}
 
@@ -237,6 +241,31 @@ export function activate(context: vscode.ExtensionContext) {
 		vscode.commands.registerCommand('focusor.compare.openLocalFile', ComparePanel.openLocalFile),
 	);
 
+	// Hide/show repo visibility directly from the repo row
+	context.subscriptions.push(
+		vscode.commands.registerCommand('focusor.hideRepo', (item: FocusorItem) => {
+			focusorProvider.setRepoVisibility(item, false);
+		}),
+	);
+	context.subscriptions.push(
+		vscode.commands.registerCommand('focusor.showRepo', (item: FocusorItem) => {
+			focusorProvider.setRepoVisibility(item, true);
+		}),
+	);
+
+	// Open repo root in an integrated terminal
+	context.subscriptions.push(
+		vscode.commands.registerCommand('focusor.openRepoInTerminal', (item: FocusorItem) => {
+			if (!item.repoPath || item.itemType !== FocusorItemType.Repo) { return; }
+
+			const terminal = vscode.window.createTerminal({
+				name: `Focusor: ${path.basename(item.repoPath)}`,
+				cwd: item.repoPath,
+			});
+			terminal.show();
+		}),
+	);
+
 	// Open File — force open in a regular editor (not diff)
 	context.subscriptions.push(
 		vscode.commands.registerCommand('focusor.openFile', async (item: FocusorItem) => {
@@ -244,9 +273,7 @@ export function activate(context: vscode.ExtensionContext) {
 				if (await openNonDiffableFile(item)) { return; }
 
 				const uri = vscode.Uri.file(item.filePath);
-				// Use showTextDocument to ensure it opens as a regular file editor,
-				// even when a diff view of this file is already active.
-				vscode.window.showTextDocument(uri, { preview: false });
+				await openFileLikeUri(uri);
 			}
 		}),
 	);
