@@ -73,6 +73,21 @@
         }
       },
       {
+        "title": "Focusor: Compare Page",
+        "properties": {
+          "focusor.compare.viewMode": {
+            "type": "string",
+            "enum": [
+              "list",
+              "tree",
+              "compact"
+            ],
+            "default": "compact",
+            "description": "How to display directories in the file tree of the Compare page. 'list' shows a flat list of files. 'tree' shows nested directories. 'compact' shows nested directories but compacts single-child folders."
+          }
+        }
+      },
+      {
         "title": "Focusor: Recent Files",
         "properties": {
           "focusor.recents.maxFiles": {

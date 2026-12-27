@@ -2,6 +2,21 @@
 
 All notable changes to the "focusor" extension will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Compare page**:
+  - Compares two commits from where they split, chosen from a list or by pasting a hash. When B is already part of A, the page says so and offers to swap them.
+  - Collapses and expands each file. Collapsed files stay collapsed after a refresh, and their diff loads only when they are expanded or searched.
+  - Copies the path of a file, starting with the repository folder, with a button on its header.
+  - Opens one repository in its own Compare tab with the "Open in New Tab" button, keeping its choice.
+  - Finds text in every diff of the page with Cmd/Ctrl+F, including collapsed files and diffs that have not loaded yet, and says how many files it could not search.
+  - Has a toolbar that hides or shows the file tree, and collapses or expands the whole tree, including the repository rows, or all files.
+  - Shows the file tree as a list, a tree or a compact tree, switched with a toolbar button and saved in the new `focusor.compare.viewMode` setting.
+
+### Changed
+- **Compare page**: "Add Repository" and "Refresh" moved from the file tree to the new toolbar.
+
 ## [0.2.0] - 2026-12-26
 
 ### Added

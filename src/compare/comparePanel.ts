@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { CompareCancelledError, CompareFile, GitDiff, LineCount, MISSING } from './gitDiff';
-import type { FileMenuContext, MessageFromPage, MessageToPage, PageCount, PageFile, PageRepo, PageSection, PageSettings, Target } from './protocol';
+import type { FileMenuContext, MessageFromPage, MessageToPage, PageCommit, PageCount, PageFile, PageRepo, PageSection, PageSettings, Target, ViewMode } from './protocol';
 
 export interface CompareRepo extends PageRepo {
 	includeUntracked: boolean;
@@ -23,6 +23,24 @@ export interface CompareHost {
 	fetch(repoPath: string): Promise<void>;
 }
 
+/** One repo and what to compare in it. / Một repo và cách so trong repo đó. */
+interface Choice {
+	repo: CompareRepo;
+	target: Target;
+}
+
+/** What the page may choose in one repo. / Những gì trang được chọn trong một repo. */
+interface Offer {
+	repo: CompareRepo;
+	refs: Set<string>;
+	/** Last list sent. / Danh sách gửi gần nhất. */
+	commits?: PageCommit[];
+	/** Hashes of commits the page looked up, kept in every later list. / Mã các commit trang đã tìm, giữ lại trong mọi danh sách sau đó. */
+	found: Set<string>;
+	/** Number of commit lists started; 0 when the page never asked. / Số lần đã lấy danh sách commit; 0 là trang chưa từng hỏi. */
+	commitLists: number;
+}
+
 /** One run of one repo. Compare, Refresh and Fetch replace the whole object. / Một lần chạy của một repo. Compare, Refresh và Fetch thay cả object. */
 interface Section {
 	run: number;
@@ -31,6 +49,8 @@ interface Section {
 	cancellation: vscode.CancellationTokenSource;
 	files?: CompareFile[];
 	pageFiles?: PageFile[];
+	/** See the `files` message. / Xem tin nhắn `files`. */
+	headInBase?: boolean;
 	counts?: (PageCount | null)[];
 	error?: string;
 	/** A newer run still reading its list; this one stays in use until then. / Lần chạy mới hơn đang đọc danh sách; tới lúc đó vẫn dùng lần chạy này. */
@@ -44,6 +64,7 @@ const LARGE_PATCH_BYTES = 512 * 1024;
 const MAX_PATCH_BYTES = 10 * 1024 * 1024;
 // One line cannot be drawn in pieces, and a very long one freezes the page / Một dòng không chia ra vẽ dần được, dòng quá dài sẽ làm đơ trang
 const MAX_LINE_LENGTH = 200_000;
+const VIEW_MODES: readonly ViewMode[] = ['list', 'tree', 'compact'];
 
 /**
  * One Compare tab: one section per repo, read-only.
@@ -56,8 +77,8 @@ export class ComparePanel {
 	private readonly id = ComparePanel.nextId++;
 	private readonly sections: Section[] = [];
 	private readonly cancellation = new vscode.CancellationTokenSource();
-	/** Repos and branches the page may choose, by repo path. / Repo và nhánh trang được phép chọn, theo đường dẫn repo. */
-	private offered = new Map<string, { repo: CompareRepo; refs: Set<string> }>();
+	/** Repos, branches and commits the page may choose, by repo path. / Repo, nhánh và commit trang được phép chọn, theo đường dẫn repo. */
+	private offered = new Map<string, Offer>();
 	private nextRun = 1;
 	private ready = false;
 	private lastRefresh = 0;
@@ -70,8 +91,8 @@ export class ComparePanel {
 	 * Mở một tab. Repo truyền vào được so ngay; không có repo nào thì trang hiện form.
 	 * Nếu có tab đang hiện đúng compare đó thì chỉ đưa tab ấy lên trước, không tải lại.
 	 */
-	static open(host: CompareHost, repos: CompareRepo[]): void {
-		const same = [...ComparePanel.panels.values()].filter((open) => open.showsAllChangesOf(repos));
+	static open(host: CompareHost, choices: Choice[]): void {
+		const same = [...ComparePanel.panels.values()].filter((open) => open.shows(choices));
 		if (same.length > 0) {
 			// Editing can make two tabs equal; do not jump away from the one in front / Edit có thể làm hai tab giống nhau; đừng nhảy khỏi tab đang ở trước
 			(same.find(({ panel }) => panel.active) ?? same[0]).panel.reveal();
@@ -91,7 +112,7 @@ export class ComparePanel {
 				],
 			}
 		);
-		new ComparePanel(panel, host, repos);
+		new ComparePanel(panel, host, choices);
 	}
 
 	/**
@@ -121,12 +142,12 @@ export class ComparePanel {
 	private constructor(
 		private readonly panel: vscode.WebviewPanel,
 		private readonly host: CompareHost,
-		repos: CompareRepo[]
+		choices: Choice[]
 	) {
 		ComparePanel.panels.set(this.id, this);
 		const listeners = [
 			vscode.workspace.onDidChangeConfiguration((event) => {
-				if (event.affectsConfiguration('diffEditor')) {
+				if (event.affectsConfiguration('diffEditor') || event.affectsConfiguration('focusor.compare.viewMode')) {
 					this.post({ type: 'settings', settings: readSettings() });
 				}
 			}),
@@ -151,13 +172,13 @@ export class ComparePanel {
 		panel.webview.html = pageHtml(panel.webview, host.extensionUri, this.id);
 		this.offerRepos();
 		// Start listing while the page is still loading / Lấy danh sách ngay khi trang còn đang nạp
-		repos.forEach((repo, index) => this.startSection(index, repo, { kind: 'all' }));
+		choices.forEach(({ repo, target }, index) => this.startSection(index, repo, target));
 	}
 
 	/** The order of the repos does not matter. / Không xét thứ tự repo. */
-	private showsAllChangesOf(repos: CompareRepo[]): boolean {
-		return this.sections.length === repos.length
-			&& this.sections.every(({ repo, target }) => target.kind === 'all' && repos.some(({ path }) => path === repo.path));
+	private shows(choices: Choice[]): boolean {
+		return this.sections.length === choices.length
+			&& this.sections.every(({ repo, target }) => choices.some((choice) => choice.repo.path === repo.path && isSameTarget(choice.target, target)));
 	}
 
 	private receive(message: MessageFromPage): void {
@@ -168,6 +189,9 @@ export class ComparePanel {
 			case 'listBranches':
 				void this.sendBranches(message.path);
 				break;
+			case 'listCommits':
+				void this.sendCommits(message.path, message.hash);
+				break;
 			case 'compare':
 				this.compare(message.repo, message.path, message.target);
 				break;
@@ -176,6 +200,12 @@ export class ComparePanel {
 				break;
 			case 'fetch':
 				void this.fetch(message.path);
+				break;
+			case 'openRepo':
+				this.openRepo(message.repo, message.run);
+				break;
+			case 'setViewMode':
+				void setViewMode(message.mode);
 				break;
 			case 'load':
 				void this.loadPatch(message.repo, message.run, message.file, message.force);
@@ -188,7 +218,7 @@ export class ComparePanel {
 
 	private offerRepos(): void {
 		const before = this.offered;
-		this.offered = new Map(this.host.listRepos().map((repo) => [repo.path, { repo, refs: before.get(repo.path)?.refs ?? new Set() }]));
+		this.offered = new Map(this.host.listRepos().map((repo) => [repo.path, { refs: new Set(), found: new Set(), commitLists: 0, ...before.get(repo.path), repo }]));
 	}
 
 	private offeredRepos(): PageRepo[] {
@@ -213,11 +243,64 @@ export class ComparePanel {
 		}
 	}
 
-	/** Only accept what this page was offered. / Chỉ nhận những gì đã gửi cho trang chọn. */
+	/** With `hash`, look for that commit first. / Có `hash` thì tìm commit đó trước. */
+	private async sendCommits(repoPath: string, hash?: string): Promise<void> {
+		const { gitDiff } = this.host;
+		const { token } = this.cancellation;
+		let list: number | undefined;
+		// Read again after each wait, because the open repos may have changed / Đọc lại sau mỗi lần chờ, vì các repo đang mở có thể đã đổi
+		const offer = () => this.offered.get(repoPath);
+		if (!offer()) {
+			return;
+		}
+		try {
+			if (hash !== undefined) {
+				const commit = await gitDiff.findCommit(repoPath, hash, token);
+				const { commits, found } = offer() ?? {};
+				if (commits && (!commit || commits.some((known) => known.hash === commit.hash))) {
+					// Nothing to add, but the page waits for an answer / Không có gì để thêm, nhưng trang đang chờ trả lời
+					this.post({ type: 'commits', path: repoPath, commits });
+					return;
+				}
+				if (commit) {
+					found?.add(commit.hash);
+				}
+			}
+			const started = offer();
+			if (!started) {
+				return;
+			}
+			list = ++started.commitLists;
+			// Edit must be able to show the commits in use, however old / Edit phải hiện lại được các commit đang dùng, dù cũ đến đâu
+			const commits = await gitDiff.listCommits(repoPath, [...this.usedCommits(repoPath), ...started.found], token);
+			const current = offer();
+			// A newer list has everything this one has / Danh sách mới hơn có đủ mọi thứ của danh sách này
+			if (current?.commitLists === list) {
+				current.commits = commits;
+				this.post({ type: 'commits', path: repoPath, commits });
+			}
+		} catch (error) {
+			if (!(error instanceof CompareCancelledError) && (list === undefined || offer()?.commitLists === list)) {
+				this.post({ type: 'commits', path: repoPath, commits: [], error: errorText(error) });
+			}
+		}
+	}
+
+	/** Commits a repo is compared by on this page. / Các commit mà trang này đang dùng để so một repo. */
+	private usedCommits(repoPath: string): string[] {
+		return this.sections.flatMap(({ repo, target }) => repo.path === repoPath && target.kind === 'commits' ? [target.base, target.head] : []);
+	}
+
+	/** Only accept what this page was offered or already shows. / Chỉ nhận những gì đã gửi cho trang chọn hoặc trang đang hiện. */
 	private compare(index = this.sections.length, repoPath: string, target: Target): void {
 		const offer = this.offered.get(repoPath);
+		// Commits on the page can be swapped even when no list was sent, as in a new tab or after the repo was closed and opened again
+		// Commit đang có trong trang thì đảo được dù chưa gửi danh sách nào, như ở tab mới hoặc sau khi repo đóng rồi mở lại
+		const used = this.usedCommits(repoPath);
+		const hasCommit = (hash: string) => used.includes(hash) || offer?.commits?.some((commit) => commit.hash === hash);
 		const allowed = target?.kind === 'all' || target?.kind === 'staged'
-			|| (target?.kind === 'refs' && offer?.refs.has(target.base) && (target.head === null || offer.refs.has(target.head)));
+			|| (target?.kind === 'refs' && offer?.refs.has(target.base) && (target.head === null || offer.refs.has(target.head)))
+			|| (target?.kind === 'commits' && hasCommit(target.base) && hasCommit(target.head));
 		const inUse = this.sections.some(({ repo }, i) => i !== index && repo.path === repoPath);
 		if (!offer || !allowed || inUse || (index !== this.sections.length && !this.sections[index])) {
 			console.warn('Focusor: ignored a compare request that was not offered');
@@ -237,6 +320,19 @@ export class ComparePanel {
 		void this.loadSection(this.sections[index]);
 	}
 
+	private openRepo(index: number, run: number): void {
+		// The section may have been compared again after the click / Section có thể đã được so lại sau khi bấm
+		const section = this.sections.find((item, i) => i === index && item.run === run);
+		if (section) {
+			ComparePanel.open(this.host, [{ repo: this.currentRepo(section), target: section.target }]);
+		}
+	}
+
+	/** Settings such as `git.untrackedChanges` may have changed. / Cấu hình như `git.untrackedChanges` có thể đã đổi. */
+	private currentRepo({ repo }: Section): CompareRepo {
+		return this.host.listRepos().find(({ path }) => path === repo.path) ?? repo;
+	}
+
 	private newRun(repo: CompareRepo, target: Target): Section {
 		return { run: this.nextRun++, repo, target, cancellation: new vscode.CancellationTokenSource() };
 	}
@@ -254,9 +350,7 @@ export class ComparePanel {
 		if (section.next) {
 			dropRun(section.next);
 		}
-		// Settings such as `git.untrackedChanges` may have changed / Cấu hình như `git.untrackedChanges` có thể đã đổi
-		const repo = this.host.listRepos().find(({ path }) => path === section.repo.path) ?? section.repo;
-		const next = section.next = this.newRun(repo, section.target);
+		const next = section.next = this.newRun(this.currentRepo(section), section.target);
 		if (!await this.readFiles(next)) {
 			return;
 		}
@@ -264,7 +358,7 @@ export class ComparePanel {
 		dropRun(section);
 		const index = this.sections.indexOf(section);
 		this.sections[index] = next;
-		this.post({ type: 'refreshed', repo: index, section: pageSection(next), files: next.pageFiles, error: next.error });
+		this.post({ type: 'refreshed', repo: index, section: pageSection(next), files: next.pageFiles, headInBase: next.headInBase, error: next.error });
 		void this.readCounts(next);
 	}
 
@@ -290,7 +384,11 @@ export class ComparePanel {
 			// Also after an error, because other remotes may have been fetched / Lỗi cũng đọc lại, vì các remote khác có thể đã fetch được
 			// The section may have been replaced meanwhile / Trong lúc đó section có thể đã bị thay
 			const section = find();
-			await Promise.all([this.sendBranches(repoPath), section && this.reload(section)]);
+			await Promise.all([
+				this.sendBranches(repoPath),
+				this.offered.get(repoPath)?.commitLists ? this.sendCommits(repoPath) : undefined,
+				section && this.reload(section),
+			]);
 		}
 		this.post({ type: 'fetchDone', path: repoPath });
 	}
@@ -324,11 +422,11 @@ export class ComparePanel {
 	}
 
 	private sendList(section: Section): void {
-		const { pageFiles: files, error } = section;
+		const { pageFiles: files, headInBase, error } = section;
 		if (error !== undefined) {
 			this.postFor(section, (repo) => ({ type: 'repoError', repo, message: error }));
 		} else if (files) {
-			this.postFor(section, (repo) => ({ type: 'files', repo, files }));
+			this.postFor(section, (repo) => ({ type: 'files', repo, files, headInBase }));
 		}
 	}
 
@@ -352,6 +450,10 @@ export class ComparePanel {
 		const { token } = section.cancellation;
 		try {
 			const files = await this.host.gitDiff.listFiles(repoPath, section.target, token, includeUntracked);
+			if (files.length === 0) {
+				// The list is always empty in that case, so other lists need no extra command / Khi đó danh sách luôn rỗng, nên danh sách có file thì không cần chạy thêm lệnh
+				section.headInBase = await this.host.gitDiff.isHeadInBase(repoPath, section.target, token);
+			}
 			section.pageFiles = await Promise.all(files.map(async (file) => ({
 				path: file.path,
 				oldPath: file.oldPath,
@@ -458,6 +560,13 @@ function dropRun({ cancellation, next }: Section): void {
 	}
 }
 
+function isSameTarget(a: Target, b: Target): boolean {
+	if (a.kind === 'all' || a.kind === 'staged') {
+		return a.kind === b.kind;
+	}
+	return a.kind === b.kind && a.base === b.base && a.head === b.head;
+}
+
 /** The file a message is about, if it is in the list of that run. / File mà tin nhắn nói tới, nếu có trong danh sách của lần chạy đó. */
 function listedFile(section: Section | undefined, run?: number, index?: number): CompareFile | undefined {
 	return section?.run === run && Number.isInteger(index) ? section?.files?.[index!] : undefined;
@@ -497,9 +606,29 @@ function fetchErrorText(error: unknown): string {
 	return (reasons || errorText(error)).replace(/:\/\/[^/@\s]+@/g, '://');
 }
 
+/** The setting event then tells every open tab. / Sau đó sự kiện đổi cấu hình sẽ báo cho mọi tab đang mở. */
+async function setViewMode(mode: ViewMode): Promise<void> {
+	if (!VIEW_MODES.includes(mode)) {
+		console.warn('Focusor: ignored an unknown view mode');
+		return;
+	}
+	const config = vscode.workspace.getConfiguration('focusor');
+	// A value in the workspace wins over the user's, so saving to the user settings would do nothing
+	// Giá trị trong workspace được ưu tiên hơn của người dùng, nên lưu vào cấu hình người dùng sẽ không có tác dụng
+	const isInWorkspace = config.inspect('compare.viewMode')?.workspaceValue !== undefined;
+	try {
+		await config.update('compare.viewMode', mode, isInWorkspace ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global);
+	} catch (error) {
+		void vscode.window.showErrorMessage(`Focusor: Cannot save the view mode. ${errorText(error)}`);
+	}
+}
+
 function readSettings(): PageSettings {
 	const config = vscode.workspace.getConfiguration('diffEditor');
+	const viewMode = vscode.workspace.getConfiguration('focusor').get<ViewMode>('compare.viewMode', 'compact');
 	return {
+		// settings.json can hold anything / settings.json có thể chứa giá trị bất kỳ
+		viewMode: VIEW_MODES.includes(viewMode) ? viewMode : 'compact',
 		sideBySide: config.get('renderSideBySide', true),
 		inlineWidth: config.get('useInlineViewWhenSpaceIsLimited', true) ? config.get('renderSideBySideInlineBreakpoint', 900) : 0,
 	};
@@ -518,8 +647,11 @@ function pageHtml(webview: vscode.Webview, extensionUri: vscode.Uri, id: number)
 	<title>Compare</title>
 </head>
 <body data-vscode-context='{"comparePage":${id}}'>
-	<nav id="tree" aria-label="Changed files"></nav>
-	<main id="diffs" tabindex="-1"></main>
+	<div id="toolbar" class="toolbar" role="group" aria-label="Page actions"></div>
+	<div id="page">
+		<nav id="tree" aria-label="Changed files"></nav>
+		<main id="diffs" tabindex="-1"></main>
+	</div>
 	<script type="module" nonce="${nonce}" src="${script}"></script>
 </body>
 </html>`;

@@ -1,38 +1,50 @@
-import type { PageBranch, PageRepo, Target } from '../compare/protocol';
+import type { PageBranch, PageCommit, PageRepo, Target } from '../compare/protocol';
 import { element } from './dom.js';
-import { Picker, PickerItem } from './picker.js';
+import { Picker, PickerItem, PickerLookup } from './picker.js';
 
 export interface FormOptions {
 	/** Current choice when editing a section. / Lựa chọn hiện tại khi sửa một section. */
 	initial?: { path: string; target: Target };
 	/** Asks for the branches; `setBranches` gets the answer. / Hỏi danh sách nhánh; `setBranches` nhận câu trả lời. */
 	needBranches(path: string): void;
+	/** Asks for the commits, and for the one with `hash` too; `setCommits` gets the answer. / Hỏi danh sách commit, kèm commit có mã `hash`; `setCommits` nhận câu trả lời. */
+	needCommits(path: string, hash?: string): void;
 	onCompare(path: string, target: Target): void;
 	/** Left out when there is nothing to go back to. / Bỏ trống khi không có gì để quay lại. */
 	onCancel?(): void;
+}
+
+/** The boxes for A and B of one kind. Each kind has its own, so switching keeps what was chosen. / Hai ô A và B của một kiểu so. Mỗi kiểu có ô riêng nên đổi qua lại không mất lựa chọn. */
+interface Sides {
+	root: HTMLElement;
+	base: Picker;
+	head: Picker;
+	error: HTMLElement;
+	/** Asks for the list of a repo. / Hỏi danh sách của một repo. */
+	ask(path: string): void;
+	/** The repo whose list is asked for or shown. / Repo đang được hỏi hoặc đã có danh sách. */
+	listOf?: string;
 }
 
 const KINDS: [Target['kind'], string][] = [
 	['all', 'All changes'],
 	['staged', 'Staged'],
 	['refs', 'Two branches'],
+	['commits', 'Two commits'],
 ];
 // Never a ref name, which starts with `refs/` / Không thể trùng tên ref, vì ref bắt đầu bằng `refs/`
 const WORKING_TREE: PickerItem = { value: 'working-tree', label: 'Working tree', detail: 'files on disk' };
+// What the extension accepts as a full or short hash / Chuỗi mà extension nhận là mã đầy đủ hoặc mã ngắn
+const HASH = /^[0-9a-f]{7,64}$/i;
 let nextId = 1;
 
 /** Chooses one repo and what to compare in it. / Chọn một repo và cách so trong repo đó. */
 export class CompareForm {
 	readonly root = element('form', 'choice');
 	private readonly repo = new Picker('Repository', () => this.onRepoChange());
-	private readonly base = new Picker('A (base)', () => this.update());
-	private readonly head = new Picker('B (compared)', () => this.update());
 	private readonly kinds: HTMLInputElement[] = [];
-	private readonly branches = element('div', 'branches');
-	private readonly error = element('p', 'note error');
+	private readonly sides: Record<'refs' | 'commits', Sides>;
 	private readonly submit = element('button', 'button', 'Compare');
-	/** The repo whose branches are asked for or listed. / Repo đang được hỏi hoặc đã có danh sách nhánh. */
-	private branchesOf?: string;
 
 	constructor(private readonly options: FormOptions) {
 		const kinds = element('fieldset', 'kinds');
@@ -50,7 +62,18 @@ export class CompareForm {
 			kinds.append(label);
 			this.kinds.push(radio);
 		}
-		this.branches.append(this.base.root, this.head.root, element('p', 'note', 'Shows what changed in B since it split from A.'), this.error);
+		this.sides = {
+			refs: this.createSides('Shows what changed in B since it split from A.', (path) => options.needBranches(path)),
+			commits: this.createSides('Shows what B changed since it split from A.', (path) => options.needCommits(path), {
+				test: HASH,
+				ask: (query) => {
+					// The commit may be older than the list / Commit đó có thể cũ hơn danh sách
+					if (this.repo.value !== undefined) {
+						options.needCommits(this.repo.value, query);
+					}
+				},
+			}),
+		};
 		const buttons = element('div', 'buttons');
 		buttons.append(this.submit);
 		if (options.onCancel) {
@@ -59,7 +82,7 @@ export class CompareForm {
 			cancel.addEventListener('click', () => options.onCancel!());
 			buttons.append(cancel);
 		}
-		this.root.append(this.repo.root, kinds, this.branches, buttons);
+		this.root.append(this.repo.root, kinds, this.sides.refs.root, this.sides.commits.root, buttons);
 		this.root.addEventListener('submit', (event) => {
 			event.preventDefault();
 			const target = this.target;
@@ -85,19 +108,15 @@ export class CompareForm {
 		}
 	}
 
-	setBranches(path: string, branches: PageBranch[], error = ''): void {
-		if (path !== this.branchesOf) {
-			return;
-		}
+	setBranches(path: string, branches: PageBranch[], error?: string): void {
 		const items = branches.map(({ ref, name, current }) => ({ value: ref, label: name, detail: current ? 'current branch' : undefined }));
-		const { initial } = this.options;
-		// Fill in the old choice once, only for the repo it came from / Điền lại lựa chọn cũ một lần, chỉ cho đúng repo của nó
-		const old = initial?.path === path && initial.target.kind === 'refs' ? initial.target : undefined;
-		const placeholder = items.length === 0 ? 'No branches' : 'Choose a branch';
-		this.base.setItems(items, placeholder, this.base.value ?? old?.base);
-		this.head.setItems([WORKING_TREE, ...items], placeholder, this.head.value ?? old?.head ?? WORKING_TREE.value);
-		this.error.textContent = error;
-		this.update();
+		this.setSides('refs', path, items, items.length === 0 ? 'No branches' : 'Choose a branch', error);
+	}
+
+	/** Also called again with a longer list after a hash was looked up. / Cũng được gọi lại với danh sách dài hơn sau khi tìm theo mã. */
+	setCommits(path: string, commits: PageCommit[], error?: string): void {
+		const items = commits.map(({ hash, short, subject, author, date }) => ({ value: hash, label: `${short} ${subject}`, detail: `${date}, ${author}`, search: hash }));
+		this.setSides('commits', path, items, items.length === 0 ? 'No commits' : 'Choose a commit or paste a hash', error);
 	}
 
 	focus(): void {
@@ -108,35 +127,69 @@ export class CompareForm {
 		}
 	}
 
+	private get kind(): Target['kind'] {
+		return this.kinds.find(({ checked }) => checked)!.value as Target['kind'];
+	}
+
 	private get target(): Target | undefined {
-		const kind = this.kinds.find(({ checked }) => checked)!.value as Target['kind'];
-		if (kind !== 'refs') {
+		const { kind } = this;
+		if (kind === 'all' || kind === 'staged') {
 			return { kind };
 		}
-		const { value: base } = this.base;
-		const { value: head } = this.head;
-		return base && head ? { kind, base, head: head === WORKING_TREE.value ? null : head } : undefined;
+		const { base: { value: base }, head: { value: head } } = this.sides[kind];
+		if (!base || !head) {
+			return undefined;
+		}
+		return kind === 'refs' ? { kind, base, head: head === WORKING_TREE.value ? null : head } : { kind, base, head };
+	}
+
+	private createSides(note: string, ask: Sides['ask'], lookup?: PickerLookup): Sides {
+		const root = element('div', 'sides');
+		const [base, head] = ['A (base)', 'B (compared)'].map((label) => new Picker(label, () => this.update(), lookup));
+		const error = element('p', 'note error');
+		root.append(base.root, head.root, element('p', 'note', note), error);
+		return { root, base, head, error, ask };
+	}
+
+	private setSides(kind: 'refs' | 'commits', path: string, items: PickerItem[], placeholder: string, error = ''): void {
+		const sides = this.sides[kind];
+		if (path !== sides.listOf) {
+			return;
+		}
+		const { initial } = this.options;
+		// Fill in the old choice once, only for the repo it came from / Điền lại lựa chọn cũ một lần, chỉ cho đúng repo của nó
+		const old = initial?.path === path && initial.target.kind === kind ? initial.target as Extract<Target, { base: string }> : undefined;
+		// Only a branch can be compared with the files on disk / Chỉ nhánh mới so được với file trên ổ đĩa
+		const extra = kind === 'refs' ? [WORKING_TREE] : [];
+		sides.base.setItems(items, placeholder, sides.base.value ?? old?.base);
+		sides.head.setItems([...extra, ...items], placeholder, sides.head.value ?? old?.head ?? extra[0]?.value);
+		sides.error.textContent = error;
+		this.update();
 	}
 
 	private onRepoChange(): void {
-		// Branches of the old repo mean nothing here / Nhánh của repo cũ không còn ý nghĩa
-		this.branchesOf = undefined;
-		this.base.setItems([], '');
-		this.head.setItems([], '');
-		this.error.textContent = '';
+		// Branches and commits of the old repo mean nothing here / Nhánh và commit của repo cũ không còn ý nghĩa
+		for (const sides of Object.values(this.sides)) {
+			sides.listOf = undefined;
+			sides.base.setItems([], '');
+			sides.head.setItems([], '');
+			sides.error.textContent = '';
+		}
 		this.update();
 	}
 
 	private update(): void {
 		const { value: path } = this.repo;
-		const byBranch = this.kinds.some(({ checked, value }) => checked && value === 'refs');
-		this.branches.hidden = !byBranch;
-		if (byBranch && this.branchesOf !== path) {
-			this.branchesOf = path;
-			if (path !== undefined) {
-				this.base.setItems([], 'Loading…');
-				this.head.setItems([], 'Loading…');
-				this.options.needBranches(path);
+		for (const [kind, sides] of Object.entries(this.sides)) {
+			const isChosen = kind === this.kind;
+			sides.root.hidden = !isChosen;
+			if (isChosen && sides.listOf !== path) {
+				sides.listOf = path;
+				if (path !== undefined) {
+					sides.base.setItems([], 'Loading…');
+					sides.head.setItems([], 'Loading…');
+					sides.ask(path);
+				}
 			}
 		}
 		this.submit.disabled = path === undefined || !this.target;

@@ -5,11 +5,25 @@ export interface PickerItem {
 	label: string;
 	/** Shown dimmed after the label, not searched. / Hiện mờ sau tên, không dùng để lọc. */
 	detail?: string;
+	/** Also finds the item when typed from its start, never shown. / Gõ từ đầu chuỗi này cũng tìm ra mục, không bao giờ hiện. */
+	search?: string;
+}
+
+/** Finds items that are not in the list yet. / Tìm mục chưa có trong danh sách. */
+export interface PickerLookup {
+	/** Text that can be the start of a `search`. / Chữ có thể là phần đầu của một `search`. */
+	test: RegExp;
+	/** Called when no `search` starts with such text; `setItems` gets the answer. / Được gọi khi không `search` nào bắt đầu bằng chữ đó; `setItems` nhận câu trả lời. */
+	ask(query: string): void;
 }
 
 // Drawing thousands of branches on every key press would be slow / Vẽ hàng nghìn nhánh sau mỗi lần gõ phím sẽ chậm
 const MAX_SHOWN = 200;
 let nextId = 1;
+
+function startsWith({ search }: PickerItem, text: string): boolean {
+	return !!search?.startsWith(text);
+}
 
 /**
  * A text box that filters a list by name and only accepts items of that list.
@@ -24,7 +38,7 @@ export class Picker {
 	private shown: PickerItem[] = [];
 	private active = -1;
 
-	constructor(label: string, private readonly onChange: () => void) {
+	constructor(label: string, private readonly onChange: () => void, private readonly lookup?: PickerLookup) {
 		const { input, list } = this;
 		const id = `picker-${nextId++}`;
 		const caption = element('label', '', label);
@@ -45,7 +59,14 @@ export class Picker {
 				this.open();
 			}
 		});
-		input.addEventListener('input', () => this.open(input.value));
+		input.addEventListener('input', () => {
+			this.open(input.value);
+			// Only after typing: a new list also opens again, and would ask forever / Chỉ khi gõ: danh sách mới cũng mở lại, nếu hỏi cả lúc đó thì sẽ hỏi mãi
+			const query = input.value.trim();
+			if (this.isMissing(query)) {
+				this.lookup?.ask(query);
+			}
+		});
 		input.addEventListener('blur', () => this.close());
 		input.addEventListener('keydown', (event) => this.onKey(event));
 		// Keeps the focus in the text box, so a click is not a blur / Giữ focus ở ô nhập, để bấm chuột không thành rời ô
@@ -77,7 +98,12 @@ export class Picker {
 
 	private open(query = ''): void {
 		const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-		const matches = this.items.filter(({ label }) => words.every((word) => label.toLowerCase().includes(word)));
+		const found = this.items.filter(({ label, search = '' }) => words.every((word) => label.toLowerCase().includes(word) || search.startsWith(word)));
+		// A label can mention the hash of another commit, as "Revert abc1234" does, so the commit itself goes first
+		// Tên có thể nhắc tới mã của commit khác, như "Revert abc1234", nên chính commit đó phải đứng trước
+		const matches = words.length === 1
+			? [...found.filter((item) => startsWith(item, words[0])), ...found.filter((item) => !startsWith(item, words[0]))]
+			: found;
 		this.shown = matches.slice(0, MAX_SHOWN);
 		this.list.replaceChildren(...this.shown.map((item, index) => {
 			const option = element('div', 'option');
@@ -99,7 +125,13 @@ export class Picker {
 			// Typing replaces the old choice / Gõ vào thì thay lựa chọn cũ
 			this.input.select();
 		}
-		this.setActive(query ? 0 : Math.max(0, this.shown.indexOf(this.chosen!)));
+		// Enter must not take an item that only mentions the hash / Enter không được chọn mục chỉ nhắc tới mã đó
+		this.setActive(this.isMissing(query.trim()) ? -1 : query ? 0 : Math.max(0, this.shown.indexOf(this.chosen!)));
+	}
+
+	/** The text looks like a hash, but no item in the list has it. / Chữ có dạng mã nhưng không mục nào trong danh sách có mã đó. */
+	private isMissing(query: string): boolean {
+		return !!this.lookup?.test.test(query) && !this.items.some((item) => startsWith(item, query.toLowerCase()));
 	}
 
 	/** Also puts back the name of the chosen item. / Đồng thời trả lại tên của mục đang chọn. */
@@ -122,6 +154,7 @@ export class Picker {
 		this.active = index;
 		if (!this.shown[index]) {
 			this.input.removeAttribute('aria-activedescendant');
+			this.list.scrollTop = 0;
 			return;
 		}
 		const option = this.list.children[index] as HTMLElement;
@@ -143,7 +176,9 @@ export class Picker {
 			if (!isOpen) {
 				this.open();
 			} else if (this.shown.length > 0) {
-				this.setActive((this.active + (event.key === 'ArrowDown' ? 1 : -1) + this.shown.length) % this.shown.length);
+				// With nothing marked, up goes to the last item / Chưa đánh dấu mục nào thì phím lên tới mục cuối
+				const from = this.active < 0 && event.key === 'ArrowUp' ? 0 : this.active;
+				this.setActive((from + (event.key === 'ArrowDown' ? 1 : -1) + this.shown.length) % this.shown.length);
 			}
 		} else if (isOpen && event.key === 'Enter') {
 			event.preventDefault();

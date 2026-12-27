@@ -223,7 +223,7 @@ export function activate(context: vscode.ExtensionContext) {
 				vscode.window.showInformationMessage('Focusor: No changes to compare.');
 				return;
 			}
-			ComparePanel.open(compareHost, repos.map(toCompareRepo));
+			ComparePanel.open(compareHost, repos.map((repo) => ({ repo: toCompareRepo(repo), target: { kind: 'all' } })));
 		}),
 	);
 

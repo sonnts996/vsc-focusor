@@ -8,3 +8,48 @@ export function element<K extends keyof HTMLElementTagNameMap>(tag: K, className
 	node.textContent = text;
 	return node;
 }
+
+const SVG = 'http://www.w3.org/2000/svg';
+// Lines on a 16x16 grid / Các nét trên lưới 16x16
+const ICONS = {
+	copy: 'M5.5 5.5h8v8h-8z M10.5 5.5v-3h-8v8h3',
+	check: 'M3 8.5l3.5 3.5L13 4.5',
+	chevron: 'M4 6l4 4 4-4',
+	sidebar: 'M2 3h12v10H2z M6 3v10',
+	collapseFolders: 'M1.5 12.5v-9h4l1.5 2h7.5v7z M5.5 9h5',
+	expandFolders: 'M1.5 12.5v-9h4l1.5 2h7.5v7z M5.5 9h5 M8 6.5v5',
+	viewList: 'M2.5 4h11 M2.5 8h11 M2.5 12h11',
+	viewTree: 'M2 3.5h6 M5 8h6 M8 12.5h6 M3 3.5V8h2 M6 8v4.5h2',
+	viewCompact: 'M2 5h12 M6 11h8 M3.5 5v6H6',
+	collapseFiles: 'M4.5 2.5L8 6l3.5-3.5 M4.5 13.5L8 10l3.5 3.5',
+	expandFiles: 'M4.5 5.5L8 2l3.5 3.5 M4.5 10.5L8 14l3.5-3.5',
+	search: 'M7 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 1 0 0-9z M10.2 10.2L14 14',
+	up: 'M8 13V3 M4 7l4-4 4 4',
+	down: 'M8 3v10 M4 9l4 4 4-4',
+	close: 'M4 4l8 8 M12 4l-8 8',
+};
+
+/** Drawn here because the page's security policy allows no image or icon font. / Tự vẽ vì chính sách bảo mật của trang không cho dùng ảnh hay font icon. */
+export function icon(name: keyof typeof ICONS): SVGSVGElement {
+	const svg = document.createElementNS(SVG, 'svg');
+	svg.setAttribute('viewBox', '0 0 16 16');
+	svg.setAttribute('aria-hidden', 'true');
+	const path = document.createElementNS(SVG, 'path');
+	path.setAttribute('d', ICONS[name]);
+	svg.append(path);
+	return svg;
+}
+
+/** A button that only shows an icon; `label` is its tooltip and its name for screen readers. / Nút chỉ có icon; `label` là tooltip và là tên cho trình đọc màn hình. */
+export function iconButton(name: keyof typeof ICONS, label: string): HTMLButtonElement {
+	const button = element('button', 'icon');
+	setIcon(button, name, label);
+	return button;
+}
+
+/** Change what an icon button shows and what it is called. / Đổi icon và tên của nút icon. */
+export function setIcon(button: HTMLButtonElement, name: keyof typeof ICONS, label: string): void {
+	button.title = label;
+	button.setAttribute('aria-label', label);
+	button.replaceChildren(icon(name));
+}

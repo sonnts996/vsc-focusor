@@ -30,7 +30,9 @@ export type Target =
 	| { kind: 'all' }
 	| { kind: 'staged' }
 	/** Full ref names; `head: null` is the working tree. / Tên ref đầy đủ; `head: null` là working tree. */
-	| { kind: 'refs'; base: string; head: string | null };
+	| { kind: 'refs'; base: string; head: string | null }
+	/** Full commit hashes. / Mã commit đầy đủ. */
+	| { kind: 'commits'; base: string; head: string };
 
 export interface PageRepo {
 	name: string;
@@ -43,6 +45,16 @@ export interface PageBranch {
 	/** Short name such as `origin/main`. / Tên ngắn như `origin/main`. */
 	name: string;
 	current: boolean;
+}
+
+export interface PageCommit {
+	hash: string;
+	/** Short hash, as git abbreviates it. / Mã ngắn, theo cách git rút gọn. */
+	short: string;
+	subject: string;
+	author: string;
+	/** Author date as `YYYY-MM-DD`. / Ngày của tác giả, dạng `YYYY-MM-DD`. */
+	date: string;
 }
 
 /** One compared repo. `run` changes each time Compare is pressed. / Một repo đang so. `run` đổi mỗi lần bấm Compare. */
@@ -62,8 +74,12 @@ export interface PageFile {
 	local: boolean;
 }
 
-/** From the `diffEditor.*` settings of VS Code. / Lấy từ cấu hình `diffEditor.*` của VS Code. */
+/** How the file tree shows folders; the same choices as the Changes view. / Cây file hiện thư mục thế nào; cùng các lựa chọn với tab Changes. */
+export type ViewMode = 'list' | 'tree' | 'compact';
+
+/** From `focusor.compare.viewMode` and the `diffEditor.*` settings of VS Code. / Lấy từ `focusor.compare.viewMode` và cấu hình `diffEditor.*` của VS Code. */
 export interface PageSettings {
+	viewMode: ViewMode;
 	sideBySide: boolean;
 	/** Use one column when the page is this wide or narrower. / Trang rộng tới mức này hoặc hẹp hơn thì dùng một cột. */
 	inlineWidth: number;
@@ -101,13 +117,16 @@ export type MessageToPage =
 	| { type: 'open'; repos: PageRepo[]; sections: PageSection[] }
 	| { type: 'repos'; repos: PageRepo[] }
 	| { type: 'branches'; path: string; branches: PageBranch[]; error?: string }
+	/** Every commit the page may choose now, replacing the list sent before. / Mọi commit trang được chọn lúc này, thay cho danh sách đã gửi trước đó. */
+	| { type: 'commits'; path: string; commits: PageCommit[]; error?: string }
 	| { type: 'section'; repo: number; section: PageSection }
 	/** A new run with the same choice, sent once its list is ready, with either `files` or `error`. / Lần chạy mới với cùng lựa chọn, gửi khi đã có danh sách, kèm `files` hoặc `error`. */
-	| { type: 'refreshed'; repo: number; section: PageSection; files?: PageFile[]; error?: string }
+	| { type: 'refreshed'; repo: number; section: PageSection; files?: PageFile[]; headInBase?: boolean; error?: string }
 	| { type: 'refreshDone' }
 	/** Also sent when the fetch failed. / Fetch lỗi cũng gửi. */
 	| { type: 'fetchDone'; path: string }
-	| { type: 'files'; repo: number; files: PageFile[] }
+	/** `headInBase`: commit B is already part of commit A, so there is nothing to show. / `headInBase`: commit B đã nằm trong commit A nên không có gì để hiện. */
+	| { type: 'files'; repo: number; files: PageFile[]; headInBase?: boolean }
 	| { type: 'counts'; repo: number; counts: (PageCount | null)[] }
 	| { type: 'repoError'; repo: number; message: string }
 	| { type: 'patch'; repo: number; file: number; patch: PagePatch }
@@ -116,12 +135,18 @@ export type MessageToPage =
 export type MessageFromPage =
 	| { type: 'ready' }
 	| { type: 'listBranches'; path: string }
+	/** With `hash`, also look for that commit, which may be older than the list. / Có `hash` thì tìm thêm commit đó, vì nó có thể cũ hơn danh sách. */
+	| { type: 'listCommits'; path: string; hash?: string }
 	/** Without `repo`, add a section. / Không có `repo` thì thêm section mới. */
 	| { type: 'compare'; repo?: number; path: string; target: Target }
 	/** Read every section again. / Đọc lại mọi section. */
 	| { type: 'refresh' }
 	/** Fetch a repo that is on the page, then read its section again. / Fetch một repo đang có trong trang, rồi đọc lại section của nó. */
 	| { type: 'fetch'; path: string }
+	/** Open a section in a tab of its own, with the same choice. / Mở một section sang tab riêng, giữ nguyên lựa chọn. */
+	| { type: 'openRepo'; repo: number; run: number }
+	/** Saved as a setting; the page changes when `settings` comes back. / Lưu thành cấu hình; trang đổi khi nhận lại `settings`. */
+	| { type: 'setViewMode'; mode: ViewMode }
 	/** `force` loads a large diff too. / `force` thì tải cả diff lớn. */
 	| { type: 'load'; repo: number; run: number; file: number; force: boolean }
 	| { type: 'openFile'; repo: number; run: number; file: number };

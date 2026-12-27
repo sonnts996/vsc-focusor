@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { CancellationToken } from 'vscode';
 import { parsePatch } from './patchParser';
-import type { FileStatus, Hunk, Target } from './protocol';
+import type { FileStatus, Hunk, PageCommit, Target } from './protocol';
 
 /**
  * The two sides after refs became commits, so a patch loaded later still matches the list.
@@ -114,6 +114,7 @@ const BINARY_CHECK_BYTES = 8000;
 // Above this one patch could exhaust the extension host's memory / Trên mức này một patch có thể làm extension host hết bộ nhớ
 const MAX_PATCH_BYTES = 64 * 1024 * 1024;
 const WORKTREE_READERS = 8;
+const MAX_COMMITS = 1000;
 
 const SYMLINK = '120000';
 const SUBMODULE = '160000';
@@ -351,8 +352,70 @@ export class GitDiff {
 		return branches;
 	}
 
+	/**
+	 * List the newest commits of every branch and `HEAD`, then the `extra` ones (full hashes) not among them.
+	 * Lấy các commit mới nhất của mọi nhánh và `HEAD`, rồi tới các commit `extra` (mã đầy đủ) chưa có trong đó.
+	 */
+	async listCommits(repoPath: string, extra: string[], token?: CancellationToken): Promise<PageCommit[]> {
+		// Git fails on `HEAD` when the current branch has no commit yet / Nhánh hiện tại chưa có commit thì git báo lỗi với `HEAD`
+		const head = await this.resolveCommit(repoPath, 'HEAD', { token });
+		const commits = await this.readCommits(repoPath, ['--branches', '--remotes', ...(head ? [head] : []), `--max-count=${MAX_COMMITS}`], token);
+		const listed = new Set(commits.map(({ hash }) => hash));
+		const missing = [...new Set(extra)].filter((hash) => !listed.has(hash));
+		if (missing.length > 0) {
+			// An unreachable commit may have been removed by git since / Commit không còn nhánh nào trỏ tới có thể đã bị git dọn
+			commits.push(...await this.readCommits(repoPath, ['--no-walk=unsorted', '--ignore-missing', ...missing], token));
+		}
+		return commits;
+	}
+
+	/**
+	 * Find one commit by its full or short hash, on a branch or not.
+	 * Tìm một commit theo mã đầy đủ hoặc mã ngắn, dù có nằm trên nhánh hay không.
+	 */
+	async findCommit(repoPath: string, hash: string, token?: CancellationToken): Promise<PageCommit | undefined> {
+		if (!/^[0-9a-f]{7,64}$/i.test(hash)) {
+			return undefined;
+		}
+		const commit = await this.resolveCommit(repoPath, hash, { token });
+		// A branch or tag can be named like a hash, and git then prefers it / Nhánh hoặc tag có thể có tên giống mã commit, khi đó git ưu tiên chúng
+		if (!commit?.startsWith(hash.toLowerCase())) {
+			return undefined;
+		}
+		return (await this.readCommits(repoPath, ['--no-walk', commit], token))[0];
+	}
+
+	/**
+	 * Whether B is already part of A, so comparing from where they split shows nothing. Only for two commits.
+	 * B đã nằm trong A hay chưa; nếu rồi thì so từ điểm tách sẽ không có gì. Chỉ xét kiểu hai commit.
+	 */
+	async isHeadInBase(repoPath: string, target: Target, token?: CancellationToken): Promise<boolean> {
+		if (target.kind !== 'commits' || target.base === target.head) {
+			return false;
+		}
+		const { code } = await this.git(
+			repoPath,
+			['merge-base', '--is-ancestor', target.head, target.base],
+			{ priority: Priority.List, token, okCodes: [0, 1] }
+		);
+		return code === 0;
+	}
+
+	private async readCommits(repoPath: string, args: string[], token?: CancellationToken): Promise<PageCommit[]> {
+		const { stdout } = await this.git(
+			repoPath,
+			// Repo config can add signature checks or change the output encoding / Cấu hình repo có thể thêm bước kiểm chữ ký hoặc đổi bảng mã đầu ra
+			['log', '--no-show-signature', '--encoding=UTF-8', '--date=short', '--format=%H%x00%h%x00%an%x00%ad%x00%s', ...args, '--'],
+			{ priority: Priority.List, token }
+		);
+		return stdout.split('\n').filter(Boolean).map((line) => {
+			const [hash, short, author, date, subject] = line.split('\0');
+			return { hash, short, subject, author, date };
+		});
+	}
+
 	private async resolveSource(repoPath: string, target: Target, task: ListTask): Promise<DiffSource> {
-		if (target.kind !== 'refs') {
+		if (target.kind === 'all' || target.kind === 'staged') {
 			const head = await this.resolveCommit(repoPath, 'HEAD', task);
 			return {
 				base: head ?? await this.emptyTree(repoPath, task),
@@ -361,16 +424,17 @@ export class GitDiff {
 		}
 
 		const headName = target.head ?? 'HEAD';
+		const label = target.kind === 'commits' ? (hash: string) => hash.slice(0, 7) : shortName;
 		const [base, head] = await Promise.all([target.base, headName].map(async (ref) => {
 			const commit = await this.resolveCommit(repoPath, ref, task);
 			if (!commit) {
-				throw new Error(ref === 'HEAD' ? 'This repository has no commits yet.' : `Cannot find "${shortName(ref)}". It may have been deleted.`);
+				throw new Error(ref === 'HEAD' ? 'This repository has no commits yet.' : `Cannot find "${label(ref)}". It may have been deleted.`);
 			}
 			return commit;
 		}));
 		const mergeBase = await this.git(repoPath, ['merge-base', base, head], { priority: Priority.List, ...task, okCodes: [0, 1] });
 		if (mergeBase.code === 1) {
-			throw new Error(`"${shortName(target.base)}" and "${shortName(headName)}" have no common commit.`);
+			throw new Error(`"${label(target.base)}" and "${label(headName)}" have no common commit.`);
 		}
 		return {
 			base: mergeBase.stdout.trim(),
@@ -378,7 +442,7 @@ export class GitDiff {
 		};
 	}
 
-	private async resolveCommit(repoPath: string, ref: string, task: ListTask): Promise<string | undefined> {
+	private async resolveCommit(repoPath: string, ref: string, task: Partial<ListTask>): Promise<string | undefined> {
 		// `--end-of-options` keeps a ref that starts with `-` from being read as a flag / `--end-of-options` để ref bắt đầu bằng `-` không bị hiểu là cờ
 		const { stdout } = await this.git(
 			repoPath,

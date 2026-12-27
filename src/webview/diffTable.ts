@@ -7,6 +7,9 @@ const COLUMNS: Record<Layout, string[]> = {
 	inline: ['number', 'number', 'text'],
 	split: ['number', 'text', 'number', 'text'],
 };
+/** The cells that show the text of each row. / Các ô hiện chữ của từng dòng. */
+type RowCells = Map<DiffRow, HTMLElement[]>;
+
 const NO_NEWLINE = 'No newline at end of file';
 
 // Rows in one table. Tables off screen are not laid out, so a long diff needs several
@@ -28,12 +31,15 @@ const FRAME_MS = 8;
 export class DiffView {
 	readonly root = element('div');
 	private readonly rows: Generator<HTMLTableRowElement>;
+	/** Text cells drawn so far. / Các ô chữ đã vẽ tới lúc này. */
+	private readonly cells: RowCells = new Map();
 	private done = false;
 	/** Last line of the new file drawn so far. / Dòng cuối của file mới đã vẽ tới. */
 	private lastLine = 0;
 
-	constructor(hunks: Hunk[], private readonly layout: Layout, private readonly lineHeight: number) {
-		this.rows = diffRows(hunks, layout);
+	/** `onDraw` runs each time more rows are drawn. / `onDraw` chạy mỗi khi vẽ thêm dòng. */
+	constructor(hunks: Hunk[], private readonly layout: Layout, private readonly lineHeight: number, private readonly onDraw: () => void) {
+		this.rows = diffRows(hunks, layout, this.cells);
 		this.addPart();
 		this.continueLater();
 	}
@@ -50,6 +56,29 @@ export class DiffView {
 		}
 		const rows = [...this.root.querySelectorAll<HTMLElement>('[data-line]')];
 		return rows.find((row) => Number(row.dataset.line) >= line) ?? rows[rows.length - 1];
+	}
+
+	/**
+	 * The text cells of a row: two for an unchanged line side by side, otherwise one. Draws up to there right away.
+	 * Các ô chữ của một dòng: hai ô khi là dòng không đổi ở kiểu hai cột, còn lại là một. Vẽ ngay tới chỗ đó.
+	 */
+	cellsOf(row: DiffRow): HTMLElement[] {
+		while (!this.done && !this.cells.has(row)) {
+			this.addPart();
+		}
+		return this.drawnCellsOf(row);
+	}
+
+	/** Same, but empty when the row is not drawn yet. / Như trên, nhưng trống khi dòng chưa được vẽ. */
+	drawnCellsOf(row: DiffRow): HTMLElement[] {
+		return this.cells.get(row) ?? [];
+	}
+
+	/** The first drawn row that passes a check of its position. / Dòng đã vẽ đầu tiên thoả điều kiện về vị trí. */
+	firstRow(isInPlace: (item: HTMLElement) => boolean): DiffRow | undefined {
+		// Asking every row would lay out the whole diff / Hỏi từng dòng thì cả diff phải được layout
+		const part = ([...this.root.children] as HTMLElement[]).find(isInPlace);
+		return [...this.cells].find(([, [cell]]) => part?.contains(cell) && isInPlace(cell))?.[0];
 	}
 
 	private continueLater(): void {
@@ -95,24 +124,36 @@ export class DiffView {
 		part.style.containIntrinsicHeight = `auto ${lines * this.lineHeight}px`;
 		part.append(table);
 		this.root.append(part);
+		this.onDraw();
 	}
 }
 
-function* diffRows(hunks: Hunk[], layout: Layout): Generator<HTMLTableRowElement> {
+/**
+ * The rows of a diff as they are read on screen: line by line, left before right when side by side.
+ * Các dòng của diff theo thứ tự đọc trên màn hình: từng hàng một, ở kiểu hai cột thì trái trước phải sau.
+ */
+export function readingOrder(hunks: Hunk[], layout: Layout): DiffRow[] {
+	return hunks.flatMap(({ rows }) => layout === 'inline' ? rows : [...new Set([...pairs(rows)].flat())].flatMap((row) => row ?? []));
+}
+
+function* diffRows(hunks: Hunk[], layout: Layout, cells: RowCells): Generator<HTMLTableRowElement> {
 	for (const hunk of hunks) {
 		const title = `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@ ${hunk.heading}`;
 		yield wideRow('hunk', title, COLUMNS[layout].length);
-		yield* (layout === 'split' ? splitRows : inlineRows)(hunk.rows);
+		yield* (layout === 'split' ? splitRows : inlineRows)(hunk.rows, cells);
 	}
 }
 
-function* inlineRows(rows: DiffRow[]): Generator<HTMLTableRowElement> {
-	for (const { kind, text, oldLine, newLine, noNewline } of rows) {
+function* inlineRows(rows: DiffRow[], cells: RowCells): Generator<HTMLTableRowElement> {
+	for (const line of rows) {
+		const { kind, text, oldLine, newLine, noNewline } = line;
 		const row = lineRow(kind, newLine);
+		const cell = element('td', 'text', text);
+		cells.set(line, [cell]);
 		row.append(
 			element('td', 'number', oldLine?.toString()),
 			element('td', 'number', newLine?.toString()),
-			element('td', 'text', text)
+			cell
 		);
 		yield row;
 		if (noNewline) {
@@ -121,10 +162,17 @@ function* inlineRows(rows: DiffRow[]): Generator<HTMLTableRowElement> {
 	}
 }
 
-function* splitRows(rows: DiffRow[]): Generator<HTMLTableRowElement> {
+function* splitRows(rows: DiffRow[], cells: RowCells): Generator<HTMLTableRowElement> {
+	for (const [left, right] of pairs(rows)) {
+		yield* pairRows(left, right, cells);
+	}
+}
+
+/** What sits side by side; an unchanged line is on both sides. / Những dòng nằm cạnh nhau; dòng không đổi thì có ở cả hai bên. */
+function* pairs(rows: DiffRow[]): Generator<[DiffRow | undefined, DiffRow | undefined]> {
 	for (let i = 0; i < rows.length;) {
 		if (rows[i].kind === 'context') {
-			yield* pairRows(rows[i], rows[i]);
+			yield [rows[i], rows[i]];
 			i++;
 			continue;
 		}
@@ -138,14 +186,14 @@ function* splitRows(rows: DiffRow[]): Generator<HTMLTableRowElement> {
 			added.push(rows[i++]);
 		}
 		for (let k = 0; k < Math.max(removed.length, added.length); k++) {
-			yield* pairRows(removed[k], added[k]);
+			yield [removed[k], added[k]];
 		}
 	}
 }
 
-function* pairRows(left: DiffRow | undefined, right: DiffRow | undefined): Generator<HTMLTableRowElement> {
+function* pairRows(left: DiffRow | undefined, right: DiffRow | undefined, cells: RowCells): Generator<HTMLTableRowElement> {
 	const row = lineRow('', right?.newLine);
-	row.append(...sideCells(left, left?.oldLine), ...sideCells(right, right?.newLine));
+	row.append(...sideCells(left, left?.oldLine, cells), ...sideCells(right, right?.newLine, cells));
 	yield row;
 	if (left?.noNewline || right?.noNewline) {
 		const note = element('tr', 'no-newline');
@@ -156,9 +204,14 @@ function* pairRows(left: DiffRow | undefined, right: DiffRow | undefined): Gener
 	}
 }
 
-function sideCells(side: DiffRow | undefined, line: number | undefined): HTMLElement[] {
+function sideCells(side: DiffRow | undefined, line: number | undefined, cells: RowCells): HTMLElement[] {
 	const kind = side?.kind ?? 'gap';
-	return [element('td', `number ${kind}`, line?.toString()), element('td', `text ${kind}`, side?.text)];
+	const cell = element('td', `text ${kind}`, side?.text);
+	if (side) {
+		// An unchanged line comes here once for each side / Dòng không đổi vào đây mỗi bên một lần
+		cells.set(side, [...cells.get(side) ?? [], cell]);
+	}
+	return [element('td', `number ${kind}`, line?.toString()), cell];
 }
 
 /** `data-line` finds the same line again after the layout changes. / `data-line` để tìm lại đúng dòng sau khi đổi kiểu hiển thị. */

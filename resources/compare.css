@@ -1,6 +1,6 @@
 html, body { height: 100%; margin: 0; padding: 0; overflow: hidden; }
 body {
-	display: flex;
+	display: flex; flex-direction: column;
 	color: var(--vscode-foreground);
 	background: var(--vscode-editor-background);
 	font-family: var(--vscode-font-family);
@@ -9,6 +9,7 @@ body {
 	line-height: calc(var(--vscode-editor-font-size) * 1.5);
 	--header-height: 28px;
 }
+#page { flex: 1; min-height: 0; display: flex; }
 #diffs { flex: 1; min-width: 0; overflow: auto; outline: none; }
 
 #tree {
@@ -24,6 +25,8 @@ body {
 }
 button.row { display: flex; gap: 6px; }
 .row .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The name keeps its room, the folder takes what is left / Tên file được giữ đủ chỗ, thư mục dùng phần còn lại */
+.row .detail { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .row.root { font-weight: 600; }
 .row:hover { background: var(--vscode-list-hoverBackground); outline: 1px dashed var(--vscode-contrastActiveBorder, transparent); outline-offset: -1px; }
 .row[aria-current] { color: var(--vscode-list-inactiveSelectionForeground, inherit); background: var(--vscode-list-inactiveSelectionBackground); outline: 1px solid var(--vscode-contrastActiveBorder, transparent); outline-offset: -1px; }
@@ -52,7 +55,17 @@ button.row { display: flex; gap: 6px; }
 .button.secondary { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
 .button.secondary:hover { background: var(--vscode-button-secondaryHoverBackground); }
 .button:disabled { opacity: .5; cursor: default; }
-.toolbar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px; background: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
+.toolbar {
+	flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px;
+	border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-contrastBorder, transparent));
+}
+/* The buttons after this one act on the diffs, so they sit on their side / Các nút từ nút này trở đi tác động lên phần diff nên nằm về phía đó */
+.toolbar > .files { margin-left: auto; }
+/* A row of its own, so the text box stays put while the status changes / Nằm riêng một hàng, để ô nhập đứng yên khi dòng trạng thái đổi */
+.find { flex: 1 0 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.find input { flex: 0 1 280px; min-width: 120px; }
+.status-text { flex: 1 1 0; min-width: 0; color: var(--vscode-descriptionForeground); }
+.status-text > span:not(:empty) ~ span:not(:empty)::before { content: ', '; }
 
 /* Leaves room for the open lists, also when this is the last section / Chừa chỗ cho danh sách xổ xuống, kể cả khi đây là section cuối */
 .repo.choosing { min-height: 100vh; }
@@ -66,20 +79,20 @@ button.row { display: flex; gap: 6px; }
 .vscode-dark .kinds input, .vscode-high-contrast:not(.vscode-high-contrast-light) .kinds input { color-scheme: dark; }
 /* VS Code gives every focused input its own outline / VS Code tự đặt viền riêng cho mọi input đang focus */
 .kinds input:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
-.branches { display: flex; flex-wrap: wrap; gap: 12px; }
-.branches > .picker { flex: 1 1 220px; }
-.branches > .note { flex: 1 0 100%; }
-.branches > .error:empty { display: none; }
+.sides { display: flex; flex-wrap: wrap; gap: 12px; }
+.sides > .picker { flex: 1 1 220px; }
+.sides > .note { flex: 1 0 100%; }
+.sides > .error:empty { display: none; }
 .buttons { display: flex; gap: 8px; }
 .picker { display: flex; flex-direction: column; min-width: 0; }
 .picker .box { position: relative; }
-.picker input {
+.picker input, .find input {
 	box-sizing: border-box; width: 100%; height: 26px; padding: 0 6px;
 	border: 1px solid var(--vscode-input-border, var(--vscode-contrastBorder, var(--vscode-panel-border, transparent))); border-radius: 2px;
 	font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); text-overflow: ellipsis;
 }
-.picker input::placeholder { color: var(--vscode-input-placeholderForeground); }
-.picker input:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.picker input::placeholder, .find input::placeholder { color: var(--vscode-input-placeholderForeground); }
+.picker input:focus, .find input:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .options {
 	position: absolute; top: 100%; left: 0; right: 0; z-index: 3;
 	max-height: 220px; overflow: auto;
@@ -92,6 +105,8 @@ button.row { display: flex; gap: 6px; }
 .option > span { overflow: hidden; text-overflow: ellipsis; }
 .option > span:first-child { flex: 0 1 auto; }
 .option > .detail { flex: 1 1 0; }
+/* A long commit subject still leaves room for the date / Tiêu đề commit dài vẫn chừa chỗ cho ngày */
+.option > .detail:not(:empty) { min-width: 14ch; }
 .detail, .options > .more { color: var(--vscode-descriptionForeground); }
 .option:hover { background: var(--vscode-list-hoverBackground); outline: 1px dashed var(--vscode-contrastActiveBorder, transparent); outline-offset: -1px; }
 .option[aria-selected] { color: var(--vscode-list-activeSelectionForeground); background: var(--vscode-list-activeSelectionBackground); outline: 1px solid var(--vscode-contrastActiveBorder, transparent); outline-offset: -1px; }
@@ -99,12 +114,25 @@ button.row { display: flex; gap: 6px; }
 
 /* Files off screen are not laid out, which keeps hundreds of diffs smooth / File ngoài màn hình không được layout, nhờ vậy hàng trăm diff vẫn mượt */
 .file { content-visibility: auto; border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-contrastBorder, transparent)); }
+/* A skipped file keeps the height it had when it was last drawn, which leaves a large gap once it is collapsed
+   File bị bỏ qua giữ chiều cao của lần vẽ cuối, nên khi thu gọn sẽ để lại khoảng trống lớn */
+.file.collapsed { content-visibility: visible; }
 .file > header {
 	position: sticky; top: var(--header-height); z-index: 1;
 	display: flex; gap: 8px;
 	height: var(--header-height); line-height: var(--header-height); padding: 0 12px;
 	background: var(--vscode-editorWidget-background);
 }
+.icon {
+	flex: none; align-self: center; display: flex; box-sizing: border-box; width: 22px; height: 22px; padding: 3px;
+	border: 0; border-radius: 3px; color: var(--vscode-icon-foreground, inherit); background: none; cursor: pointer;
+}
+.icon:disabled { opacity: .5; cursor: default; }
+.icon:hover:enabled { background: var(--vscode-toolbar-hoverBackground); outline: 1px dashed var(--vscode-contrastActiveBorder, transparent); outline-offset: -1px; }
+.icon:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.icon > svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.2; }
+/* Points right while the file is collapsed / Chỉ sang phải khi file đang thu gọn */
+.icon[aria-expanded="false"] > svg { transform: rotate(-90deg); }
 .path { min-width: 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .status { flex: none; width: 1em; text-align: center; font-weight: 600; }
 .status[data-status="A"], .status[data-status="U"] { color: var(--vscode-gitDecoration-untrackedResourceForeground); }
@@ -141,3 +169,8 @@ button.row { display: flex; gap: 6px; }
 .diff.split td.number:nth-child(3) { border-left: 1px solid var(--vscode-panel-border, var(--vscode-contrastBorder, transparent)); }
 .diff .hunk td, .diff .no-newline td { padding-left: 12px; color: var(--vscode-descriptionForeground); }
 .diff .hunk { background: var(--vscode-editorWidget-background); }
+::highlight(find) { background-color: var(--vscode-editor-findMatchHighlightBackground, rgba(234, 92, 0, .33)); }
+::highlight(find-current) { background-color: var(--vscode-editor-findMatchBackground, rgba(234, 160, 0, .7)); }
+/* These themes mark results with a border, which a highlight cannot draw / Các theme này đánh dấu kết quả bằng viền, thứ mà highlight không vẽ được */
+.vscode-high-contrast ::highlight(find) { background-color: transparent; text-decoration: underline 2px var(--vscode-contrastActiveBorder); }
+.vscode-high-contrast ::highlight(find-current) { color: var(--vscode-editor-background); background-color: var(--vscode-contrastActiveBorder); }
