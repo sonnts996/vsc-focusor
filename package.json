@@ -1,7 +1,7 @@
 {
   "name": "focusor",
   "displayName": "Focusor",
-  "description": "Focus on what changed — filter and view git changes across your workspace repos",
+  "description": "Compare changes across all your Git repositories in one tab — uncommitted, staged, branches or commits — and focus on what changed",
   "version": "0.2.0",
   "publisher": "sonnts996",
   "engines": {
@@ -12,9 +12,12 @@
   ],
   "keywords": [
     "git",
+    "diff",
+    "compare",
+    "compare changes",
+    "multi-root",
     "scm",
     "focus",
-    "multi-root",
     "filter"
   ],
   "repository": {

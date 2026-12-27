@@ -2,33 +2,26 @@
 
 All notable changes to the "focusor" extension will be documented in this file.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-27
 
 ### Added
-- **Compare page**:
-  - Compares two commits from where they split, chosen from a list or by pasting a hash. When B is already part of A, the page says so and offers to swap them.
-  - Collapses and expands each file. Collapsed files stay collapsed after a refresh, and their diff loads only when they are expanded or searched.
-  - Copies the path of a file, starting with the repository folder, with a button on its header.
-  - Opens one repository in its own Compare tab with the "Open in New Tab" button, keeping its choice.
+- **Compare Changes**: A read-only page with the diffs of many files and repositories in one tab.
+  - Opens from the Changes title bar, from a repository, or with `Focusor: Compare: New Comparison...`.
+  - Compares all changes, staged changes, two branches or two commits, chosen per repository. Branches and commits are compared from where they split.
+  - Lists the newest 1,000 commits to choose from, or takes a pasted hash. When B is already part of A, the page says so and offers to swap them.
+  - Shows a file tree as a list, a tree or a compact tree, saved in the new `focusor.compare.viewMode` setting. The tree can be hidden.
   - Finds text in every diff of the page with Cmd/Ctrl+F, including collapsed files and diffs that have not loaded yet, and says how many files it could not search.
-  - Has a toolbar that hides or shows the file tree, and collapses or expands the whole tree, including the repository rows, or all files.
-  - Shows the file tree as a list, a tree or a compact tree, switched with a toolbar button and saved in the new `focusor.compare.viewMode` setting.
-
-### Changed
-- **Compare page**: "Add Repository" and "Refresh" moved from the file tree to the new toolbar.
-
-## [0.2.0] - 2026-12-26
-
-### Added
-- **Compare page**: A read-only tab with the diffs of many files and repositories.
-  - Opens from the Changes title bar, from a repository, or with `Focusor: Compare Changes`.
-  - Compares all changes, staged changes, or two branches from where they split, chosen per repository.
-  - Has a file tree, an "Open local file" menu, and buttons to edit a section, add a repository, refresh and fetch.
+  - Collapses and expands files and folders, one by one or all at once. Collapsed files stay collapsed after a refresh.
   - Loads diffs while scrolling, and large ones only on request.
+  - Has buttons to edit a section, add a repository, refresh, fetch, and open one repository in its own Compare tab.
+  - Copies the path of a file, starting with the repository folder, and opens the local file from the context menu of the tree.
+- **Command Palette**: Commands to show or hide the Changes and Recents panels, to open an empty Compare page or compare all shown repositories, and, while a Compare tab is in front, to refresh it, expand or collapse its files and switch its file tree view.
 - **Hide/Show Repository**: Buttons on each repository in the Changes view.
 - **Open in Terminal**: A context menu item on a repository that opens a terminal at its root.
 
 ### Changed
+- Named the commands in the Command Palette after the part they act on: Changes, Recents or Compare.
+- Removed from the Command Palette the commands that need a selected file, folder or repository, or that repeat the buttons of the Changes view. The buttons and context menus still have them.
 - Hidden repositories, including those unchecked in "Filter Repositories", now stay at the end of the Changes view without their files, instead of disappearing.
 - Opened files with the editor VS Code picks for them, so images and other binary files open too.
 
@@ -56,10 +49,14 @@ All notable changes to the "focusor" extension will be documented in this file.
   - Integrated alongside Changes in the Focusor panel.
   - Option to group recent files by their parent repository.
 - **Split Staged/Unstaged**: The Changes view now logically separates "Staged Changes" and "Changes" for clearer tracking.
+- **Stage, Unstage and Discard**: Buttons and context menu items for a file, a folder or a whole group of changes.
+- **Compact view**: A third view mode for Changes that joins folders holding nothing but one other folder.
+- **File utilities**: Copy Path, Copy Relative Path and Reveal in File Explorer in the context menu.
 - **Auto-Reveal**: The extension now automatically scrolls to and highlights the currently active editor file in both the Changes and Recents panels.
 - **Hover Path Context**: Files now cleanly display their repository name and relative path in tooltips to reduce ambiguity.
 
 ### Changed
+- Grouped the settings under `focusor.general`, `focusor.changes` and `focusor.recents`. The old `focusor.showSeparator`, `focusor.separatorLength` and `focusor.autoRefreshOnVisible` are now under `focusor.general`.
 - Improved native UI consistency for Git File Status colors and tooltips.
 - Removed folder icons in group headers for a cleaner look.
 
