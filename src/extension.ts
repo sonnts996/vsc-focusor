@@ -241,6 +241,17 @@ export function activate(context: vscode.ExtensionContext) {
 		vscode.commands.registerCommand('focusor.compare.openLocalFile', ComparePanel.openLocalFile),
 	);
 
+	// Command Palette only, like the ones below / Chỉ dành cho Command Palette, như các lệnh bên dưới
+	context.subscriptions.push(
+		vscode.commands.registerCommand('focusor.compare.new', () => ComparePanel.open(compareHost, [])),
+		vscode.commands.registerCommand('focusor.compare.refresh', () => ComparePanel.runInActive('refresh')),
+		vscode.commands.registerCommand('focusor.compare.expandAllFiles', () => ComparePanel.runInActive('expandAllFiles')),
+		vscode.commands.registerCommand('focusor.compare.collapseAllFiles', () => ComparePanel.runInActive('collapseAllFiles')),
+		vscode.commands.registerCommand('focusor.compare.toggleViewMode', () => ComparePanel.runInActive('toggleViewMode')),
+		vscode.commands.registerCommand('focusor.changes.togglePanel', () => togglePanel(treeView, 'focusor-changes')),
+		vscode.commands.registerCommand('focusor.recents.togglePanel', () => togglePanel(recentTreeView, 'focusor-recents')),
+	);
+
 	// Hide/show repo visibility directly from the repo row
 	context.subscriptions.push(
 		vscode.commands.registerCommand('focusor.hideRepo', (item: FocusorItem) => {
@@ -500,4 +511,10 @@ export function activate(context: vscode.ExtensionContext) {
 
 export function deactivate() {
 	console.log('Focusor: Deactivated');
+}
+
+/** Hide a panel that is on screen; otherwise bring it back, also when it is collapsed or another view is open. / Ẩn panel đang hiện; nếu không thì đưa nó trở lại, kể cả khi nó đang thu gọn hoặc đang mở view khác. */
+async function togglePanel(view: { readonly visible: boolean }, id: string): Promise<void> {
+	// VS Code adds both commands for every view / VS Code tự thêm hai lệnh này cho mọi view
+	await vscode.commands.executeCommand(`${id}.${view.visible ? 'removeView' : 'focus'}`);
 }

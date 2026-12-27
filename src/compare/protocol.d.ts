@@ -123,6 +123,8 @@ export type MessageToPage =
 	/** A new run with the same choice, sent once its list is ready, with either `files` or `error`. / Lần chạy mới với cùng lựa chọn, gửi khi đã có danh sách, kèm `files` hoặc `error`. */
 	| { type: 'refreshed'; repo: number; section: PageSection; files?: PageFile[]; headInBase?: boolean; error?: string }
 	| { type: 'refreshDone' }
+	/** Picked in the Command Palette. / Được chọn trong Command Palette. */
+	| { type: 'command'; command: PageCommand }
 	/** Also sent when the fetch failed. / Fetch lỗi cũng gửi. */
 	| { type: 'fetchDone'; path: string }
 	/** `headInBase`: commit B is already part of commit A, so there is nothing to show. / `headInBase`: commit B đã nằm trong commit A nên không có gì để hiện. */
@@ -131,6 +133,9 @@ export type MessageToPage =
 	| { type: 'repoError'; repo: number; message: string }
 	| { type: 'patch'; repo: number; file: number; patch: PagePatch }
 	| { type: 'patchError'; repo: number; file: number; message: string };
+
+/** Same as pressing the button in the page. / Như bấm nút tương ứng trong trang. */
+export type PageCommand = 'refresh' | 'expandAllFiles' | 'collapseAllFiles' | 'toggleViewMode';
 
 export type MessageFromPage =
 	| { type: 'ready' }

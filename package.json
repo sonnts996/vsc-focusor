@@ -152,8 +152,13 @@
       {
         "command": "focusor.filterRepos",
         "title": "Filter Repositories...",
-        "category": "Focusor",
+        "category": "Focusor: Changes",
         "icon": "$(filter)"
+      },
+      {
+        "command": "focusor.changes.togglePanel",
+        "title": "Show or Hide Panel",
+        "category": "Focusor: Changes"
       },
       {
         "command": "focusor.compare",
@@ -164,13 +169,38 @@
       {
         "command": "focusor.compareVisible",
         "title": "Compare Changes in All Shown Repositories",
-        "category": "Focusor",
+        "category": "Focusor: Changes",
         "icon": "$(git-compare)"
       },
       {
         "command": "focusor.compare.openLocalFile",
         "title": "Open local file",
         "category": "Focusor"
+      },
+      {
+        "command": "focusor.compare.new",
+        "title": "New Comparison...",
+        "category": "Focusor: Compare"
+      },
+      {
+        "command": "focusor.compare.refresh",
+        "title": "Refresh",
+        "category": "Focusor: Compare"
+      },
+      {
+        "command": "focusor.compare.expandAllFiles",
+        "title": "Expand All Files",
+        "category": "Focusor: Compare"
+      },
+      {
+        "command": "focusor.compare.collapseAllFiles",
+        "title": "Collapse All Files",
+        "category": "Focusor: Compare"
+      },
+      {
+        "command": "focusor.compare.toggleViewMode",
+        "title": "Toggle View Mode (List/Tree/Compact)",
+        "category": "Focusor: Compare"
       },
       {
         "command": "focusor.hideRepo",
@@ -275,19 +305,56 @@
       {
         "command": "focusor.recents.clear",
         "title": "Clear All",
-        "category": "Focusor",
+        "category": "Focusor: Recents",
         "icon": "$(clear-all)"
+      },
+      {
+        "command": "focusor.recents.togglePanel",
+        "title": "Show or Hide Panel",
+        "category": "Focusor: Recents"
       }
     ],
     "menus": {
       "commandPalette": [
         {
-          "command": "focusor.compareVisible",
+          "command": "focusor.refresh",
+          "when": "false"
+        },
+        {
+          "command": "focusor.expandAll",
+          "when": "false"
+        },
+        {
+          "command": "focusor.collapseAll",
+          "when": "false"
+        },
+        {
+          "command": "focusor.toggleViewMode",
+          "when": "false"
+        },
+        {
+          "command": "focusor.compare",
           "when": "false"
         },
         {
           "command": "focusor.compare.openLocalFile",
           "when": "false"
+        },
+        {
+          "command": "focusor.compare.refresh",
+          "when": "activeWebviewPanelId == 'focusor.compare'"
+        },
+        {
+          "command": "focusor.compare.expandAllFiles",
+          "when": "activeWebviewPanelId == 'focusor.compare'"
+        },
+        {
+          "command": "focusor.compare.collapseAllFiles",
+          "when": "activeWebviewPanelId == 'focusor.compare'"
+        },
+        {
+          "command": "focusor.compare.toggleViewMode",
+          "when": "activeWebviewPanelId == 'focusor.compare'"
         },
         {
           "command": "focusor.hideRepo",
@@ -298,7 +365,63 @@
           "when": "false"
         },
         {
+          "command": "focusor.openFile",
+          "when": "false"
+        },
+        {
+          "command": "focusor.openDiff",
+          "when": "false"
+        },
+        {
+          "command": "focusor.openInSCM",
+          "when": "false"
+        },
+        {
           "command": "focusor.openRepoInTerminal",
+          "when": "false"
+        },
+        {
+          "command": "focusor.openInExplorer",
+          "when": "false"
+        },
+        {
+          "command": "focusor.copyPath",
+          "when": "false"
+        },
+        {
+          "command": "focusor.copyRelativePath",
+          "when": "false"
+        },
+        {
+          "command": "focusor.stageFile",
+          "when": "false"
+        },
+        {
+          "command": "focusor.unstageFile",
+          "when": "false"
+        },
+        {
+          "command": "focusor.discardFile",
+          "when": "false"
+        },
+        {
+          "command": "focusor.stageAll",
+          "when": "false"
+        },
+        {
+          "command": "focusor.unstageAll",
+          "when": "false"
+        },
+        {
+          "command": "focusor.discardAll",
+          "when": "false"
+        },
+        {
+          "command": "focusor.recents.pin",
+          "when": "false"
+        },
+        {
+          "command": "focusor.recents.unpin",
           "when": "false"
         }
       ],

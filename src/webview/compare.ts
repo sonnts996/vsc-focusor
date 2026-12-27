@@ -1,4 +1,4 @@
-import type { DiffRow, FileMenuContext, Hunk, MessageFromPage, MessageToPage, PageCount, PageFile, PagePatch, PageRepo, PageSection, PageSettings, Target, ViewMode } from '../compare/protocol';
+import type { DiffRow, FileMenuContext, Hunk, MessageFromPage, MessageToPage, PageCommand, PageCount, PageFile, PagePatch, PageRepo, PageSection, PageSettings, Target, ViewMode } from '../compare/protocol';
 import { CompareForm } from './compareForm.js';
 import { DiffView, Layout, readingOrder } from './diffTable.js';
 import { element, iconButton, setIcon } from './dom.js';
@@ -359,6 +359,26 @@ function updateFetchButton({ section, fetch }: RepoView): void {
 function updateRefreshButton(): void {
 	refreshButton.disabled = refreshing || repos.length === 0;
 	refreshButton.textContent = refreshing ? 'Refreshing…' : 'Refresh';
+}
+
+/** A disabled button ignores its command too. / Nút đang mờ thì lệnh của nó cũng không có tác dụng. */
+function runCommand(command: PageCommand): void {
+	switch (command) {
+		case 'refresh':
+			refreshButton.click();
+			break;
+		case 'expandAllFiles':
+		case 'collapseAllFiles': {
+			const collapsed = command === 'collapseAllFiles';
+			if ([...views.values()].some((view) => view.collapsed !== collapsed)) {
+				setAllCollapsed(collapsed);
+			}
+			break;
+		}
+		case 'toggleViewMode':
+			viewButton.click();
+			break;
+	}
 }
 
 function hasOpenFile(): boolean {
@@ -1494,6 +1514,9 @@ window.addEventListener('message', ({ data }: MessageEvent<MessageToPage>) => {
 			break;
 		case 'refreshed':
 			refreshSection(data.repo, data.section, data.files, data.headInBase, data.error);
+			break;
+		case 'command':
+			runCommand(data.command);
 			break;
 		case 'refreshDone':
 			refreshing = false;

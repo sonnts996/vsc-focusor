@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { CompareCancelledError, CompareFile, GitDiff, LineCount, MISSING } from './gitDiff';
-import type { FileMenuContext, MessageFromPage, MessageToPage, PageCommit, PageCount, PageFile, PageRepo, PageSection, PageSettings, Target, ViewMode } from './protocol';
+import type { FileMenuContext, MessageFromPage, MessageToPage, PageCommand, PageCommit, PageCount, PageFile, PageRepo, PageSection, PageSettings, Target, ViewMode } from './protocol';
 
 export interface CompareRepo extends PageRepo {
 	includeUntracked: boolean;
@@ -126,6 +126,11 @@ export class ComparePanel {
 		if (section && file) {
 			await ComparePanel.openFromDisk(section.repo.path, file);
 		}
+	}
+
+	/** Pass a command to the tab in front, if it is a Compare tab. / Chuyển lệnh cho tab đang ở trước, nếu đó là tab Compare. */
+	static runInActive(command: PageCommand): void {
+		[...ComparePanel.panels.values()].find(({ panel }) => panel.active)?.post({ type: 'command', command });
 	}
 
 	private static async openFromDisk(repoPath: string, file: CompareFile): Promise<void> {
