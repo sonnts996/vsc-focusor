@@ -2,12 +2,7 @@
 
 All notable changes to the "focusor" extension will be documented in this file.
 
-## [Unreleased]
-
-### Changed
-- Raised the minimum VS Code version from 1.85 to 1.91, the first version with the Git extension API that the Changes view reads untracked files from.
-
-## [0.2.0] - 2026-12-27
+## [0.2.0] - 2026-12-28
 
 ### Added
 - **Compare Changes**: A read-only page with the diffs of many files and repositories in one tab.
@@ -25,6 +20,7 @@ All notable changes to the "focusor" extension will be documented in this file.
 - **Open in Terminal**: A context menu item on a repository that opens a terminal at its root.
 
 ### Changed
+- Raised the minimum VS Code version from 1.85 to 1.91, the first version with the Git extension API that the Changes view reads untracked files from.
 - Named the commands in the Command Palette after the part they act on: Changes, Recents or Compare.
 - Removed from the Command Palette the commands that need a selected file, folder or repository, or that repeat the buttons of the Changes view. The buttons and context menus still have them.
 - Hidden repositories, including those unchecked in "Filter Repositories", now stay at the end of the Changes view without their files, instead of disappearing.
