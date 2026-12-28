@@ -400,13 +400,14 @@ function updateFoldersButton(): void {
 	const isEmpty = tree.querySelector('details') === null;
 	const collapse = isEmpty || hasOpenFolder();
 	setIcon(foldersButton, collapse ? 'collapseFolders' : 'expandFolders', collapse ? 'Collapse all folders' : 'Expand all folders');
-	foldersButton.disabled = isEmpty || tree.hidden;
+	// The DOM types also allow 'until-found' for hidden, disabled takes only a boolean / Kiểu DOM còn cho hidden giá trị 'until-found', disabled chỉ nhận boolean
+	foldersButton.disabled = isEmpty || Boolean(tree.hidden);
 }
 
 function updateViewButton(): void {
 	const { icon, name, next } = VIEW_MODES[settings.viewMode];
 	setIcon(viewButton, icon, `Files shown as ${name}, click for ${VIEW_MODES[next].name}`);
-	viewButton.disabled = tree.hidden;
+	viewButton.disabled = Boolean(tree.hidden);
 }
 
 /** Compare was pressed: the section starts over, or is new. / Đã bấm Compare: section làm lại từ đầu, hoặc là section mới. */

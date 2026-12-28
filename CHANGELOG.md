@@ -2,6 +2,11 @@
 
 All notable changes to the "focusor" extension will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+- Raised the minimum VS Code version from 1.85 to 1.91, the first version with the Git extension API that the Changes view reads untracked files from.
+
 ## [0.2.0] - 2026-12-27
 
 ### Added

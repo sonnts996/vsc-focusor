@@ -5,6 +5,7 @@
     "outDir": "out",
     "tsBuildInfoFile": "out/extension.tsbuildinfo",
     "lib": ["ES2020"],
+    "types": ["node"],
     "sourceMap": true,
     "rootDir": "src",
     "strict": true,
