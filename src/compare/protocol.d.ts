@@ -26,13 +26,16 @@ export interface Hunk {
 	rows: DiffRow[];
 }
 
-export type Target =
-	| { kind: 'all' }
-	| { kind: 'staged' }
-	/** Full ref names; `head: null` is the working tree. / Tên ref đầy đủ; `head: null` là working tree. */
-	| { kind: 'refs'; base: string; head: string | null }
-	/** Full commit hashes. / Mã commit đầy đủ. */
-	| { kind: 'commits'; base: string; head: string };
+/**
+ * `HEAD`, a full ref name, a full commit hash, or one of the two states that are not committed. A ref name never contains `:`, so these cannot clash.
+ * `HEAD`, tên ref đầy đủ, mã commit đầy đủ, hoặc một trong hai trạng thái chưa commit. Tên ref không bao giờ có `:` nên không thể trùng.
+ */
+export type Side = ':worktree' | ':index' | string;
+
+export interface Target {
+	base: Side;
+	head: Side;
+}
 
 /** The upstream of the compare branch has commits it does not have, and comparing with them would show files. / Upstream của nhánh compare có commit nhánh chưa có, và so với chúng sẽ có file. */
 export interface NewerUpstream {
@@ -50,10 +53,13 @@ export interface NewerUpstream {
  * Đã so những gì khi danh sách rỗng, và làm gì thì sẽ có file. Chỉ đọc từ repo trên máy này, không fetch gì.
  */
 export interface EmptyInfo {
-	/** Full hashes. For all and staged changes `base` is `HEAD`; for the working tree `head` is `HEAD`. / Mã đầy đủ. Với all và staged thì `base` là `HEAD`; với working tree thì `head` là `HEAD`. */
+	/**
+	 * Full hashes; missing for a side that is not committed. When a base other than `HEAD` is compared with one, `head` is `HEAD`, which is what split from base.
+	 * Mã đầy đủ; không có với vế chưa commit. Khi so một base khác `HEAD` với vế đó thì `head` là `HEAD`, vì đó là thứ tách ra từ base.
+	 */
 	base?: string;
 	head?: string;
-	/** Where the two sides split. / Điểm hai vế tách nhau. */
+	/** Where the two sides split; missing when they are compared directly. / Điểm hai vế tách nhau; không có khi so thẳng. */
 	split?: string;
 	/** There are changes that this compare leaves out: untracked files hidden by a setting, or changes that are not staged. / Có thay đổi mà kiểu so này bỏ ra: file untracked bị ẩn do cấu hình, hoặc thay đổi chưa stage. */
 	leftOut?: 'untracked' | 'unstaged';
@@ -72,12 +78,22 @@ export interface PageRepo {
 	path: string;
 }
 
-export interface PageBranch {
-	/** Full name such as `refs/heads/main`. / Tên đầy đủ như `refs/heads/main`. */
+export interface PageRef {
+	/** Full name such as `refs/heads/main`, so a branch and a tag of the same name differ. / Tên đầy đủ như `refs/heads/main`, để phân biệt nhánh và tag trùng tên. */
 	ref: string;
 	/** Short name such as `origin/main`. / Tên ngắn như `origin/main`. */
 	name: string;
+	kind: 'branch' | 'remote' | 'tag';
+	/** The branch that is checked out. / Nhánh đang được checkout. */
 	current: boolean;
+}
+
+/** What `HEAD` is now. / `HEAD` hiện là gì. */
+export interface PageHead {
+	/** Short branch name; missing when no branch is checked out or it has no commit yet. / Tên nhánh ngắn; không có khi không checkout nhánh nào hoặc nhánh chưa có commit. */
+	branch?: string;
+	/** Short hash; missing before the first commit. / Mã ngắn; không có khi chưa có commit nào. */
+	short?: string;
 }
 
 export interface PageCommit {
@@ -149,7 +165,8 @@ export type MessageToPage =
 	/** `repos` can be chosen in the form. / `repos` là các repo chọn được trong form. */
 	| { type: 'open'; repos: PageRepo[]; sections: PageSection[] }
 	| { type: 'repos'; repos: PageRepo[] }
-	| { type: 'branches'; path: string; branches: PageBranch[]; error?: string }
+	/** With `error`, `refs` holds what could still be read. / Có `error` thì `refs` là phần vẫn đọc được. */
+	| { type: 'refs'; path: string; refs: PageRef[]; head: PageHead; error?: string }
 	/** Every commit the page may choose now, replacing the list sent before. / Mọi commit trang được chọn lúc này, thay cho danh sách đã gửi trước đó. */
 	| { type: 'commits'; path: string; commits: PageCommit[]; error?: string }
 	| { type: 'section'; repo: number; section: PageSection }
@@ -172,7 +189,7 @@ export type PageCommand = 'refresh' | 'expandAllFiles' | 'collapseAllFiles' | 't
 
 export type MessageFromPage =
 	| { type: 'ready' }
-	| { type: 'listBranches'; path: string }
+	| { type: 'listRefs'; path: string }
 	/** With `hash`, also look for that commit, which may be older than the list. / Có `hash` thì tìm thêm commit đó, vì nó có thể cũ hơn danh sách. */
 	| { type: 'listCommits'; path: string; hash?: string }
 	/** Without `repo`, add a section. / Không có `repo` thì thêm section mới. */

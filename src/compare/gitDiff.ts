@@ -4,16 +4,21 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { CancellationToken } from 'vscode';
 import { parsePatch } from './patchParser';
-import type { EmptyInfo, FileStatus, Hunk, NewerUpstream, PageCommit, Target } from './protocol';
+import type { DiffRow, EmptyInfo, FileStatus, Hunk, NewerUpstream, PageCommit, PageHead, PageRef, Target } from './protocol';
 
 /**
- * The two sides after refs became commits, so a patch loaded later still matches the list.
- * Hai vế sau khi đổi nhánh ra commit, để patch tải muộn vẫn khớp danh sách.
+ * The two sides after refs became commits, so a patch loaded later still matches the list. In the direction git reads them, see `reversed`.
+ * Hai vế sau khi đổi nhánh ra commit, để patch tải muộn vẫn khớp danh sách. Theo chiều git đọc, xem `reversed`.
  */
 export interface DiffSource {
-	/** Commit, or the empty tree when the repo has no commit. / Commit, hoặc cây rỗng khi repo chưa có commit. */
-	base: string;
+	/** `commit` is the empty tree when the repo has no commit. / `commit` là cây rỗng khi repo chưa có commit. */
+	base: { kind: 'commit'; commit: string } | { kind: 'index' };
 	head: { kind: 'worktree' } | { kind: 'index' } | { kind: 'commit'; commit: string };
+	/**
+	 * The user asked for the other direction: the page shows `head` as base. `CompareFile` and patches stay in git's direction.
+	 * Người dùng chọn chiều ngược lại: trang hiện `head` làm base. `CompareFile` và patch vẫn theo chiều của git.
+	 */
+	reversed: boolean;
 }
 
 export interface CompareFile {
@@ -29,7 +34,10 @@ export interface CompareFile {
 	submodule: boolean;
 	/** Removed from the index but still on disk as an untracked file. / Đã gỡ khỏi index nhưng còn trên ổ đĩa dạng untracked. */
 	recreated?: boolean;
-	/** A conflict whose file on disk equals `HEAD`, or is missing from both. / Conflict mà file trên ổ đĩa giống `HEAD`, hoặc cả hai đều không có. */
+	/**
+	 * A conflict git gave no usable difference for: the file on disk equals `HEAD`, is missing from both, or is compared with the index.
+	 * Conflict mà git không cho ra khác biệt dùng được: file trên ổ đĩa giống `HEAD`, cả hai đều không có, hoặc đang so với index.
+	 */
 	unchanged?: boolean;
 	/** Size of both sides together, about the largest the patch can be. / Tổng kích thước hai vế, patch lớn nhất cũng chỉ khoảng mức này. */
 	bytes?: number;
@@ -55,14 +63,11 @@ export interface FilePatch {
 	stale: boolean;
 }
 
-export interface BranchRef {
-	/** Full name such as `refs/heads/main`, never ambiguous with a tag. / Tên đầy đủ như `refs/heads/main`, không lẫn với tag. */
-	ref: string;
-	/** Short name such as `main` or `origin/main`. / Tên ngắn như `main` hoặc `origin/main`. */
-	name: string;
-	remote: boolean;
-	current: boolean;
-	commit: string;
+export interface RefList {
+	refs: PageRef[];
+	head: PageHead;
+	/** Why there are no tags, when git could not read them. / Vì sao không có tag, khi git không đọc được. */
+	tagError?: string;
 }
 
 /** Thrown when the caller cancels. / Ném ra khi nơi gọi huỷ lệnh. */
@@ -158,6 +163,9 @@ export class GitDiff {
 		const task: ListTask = { token, order: ++this.lastListOrder };
 		const source = await this.resolveSource(repoPath, target, task);
 		const onWorktree = source.head.kind === 'worktree';
+		const onIndex = source.base.kind === 'index';
+		// Compared with HEAD or the index, a conflict is still to be resolved even when the file does not differ / So với HEAD hoặc index thì conflict vẫn cần giải quyết, kể cả khi file không khác gì
+		const keepsConflicts = target.base === 'HEAD' || target.head === 'HEAD' || onIndex;
 		const [raw, others] = await Promise.all([
 			this.git(repoPath, ['diff', ...DIFF_FLAGS, '--raw', '--no-abbrev', '-z', ...sourceArgs(source), '--'], { priority: Priority.List, ...task }),
 			onWorktree
@@ -168,6 +176,16 @@ export class GitDiff {
 		const { files, oldIds, newIds } = parseRaw(raw.stdout, source);
 		const conflicts = new Set<string>();
 		const unsure = new Set<CompareFile>();
+		if (onIndex) {
+			for (const file of files.values()) {
+				// Git can take a deleted file for the old name of a conflict; real conflicts are set again below
+				// Git có thể coi file đã xoá là tên cũ của một conflict; conflict thật được đặt lại ở dưới
+				if (file.status === '!') {
+					file.status = 'D';
+					file.newMode = MISSING;
+				}
+			}
+		}
 		if (onWorktree) {
 			for (const file of files.values()) {
 				// Git also lists files whose timestamp changed but content did not / Git liệt kê cả file chỉ đổi mốc thời gian, không đổi nội dung
@@ -177,6 +195,22 @@ export class GitDiff {
 			}
 		}
 
+		// Read the other way round, a rename is shown under its old name, which must not be listed a second time. In the index, a conflict has no version to rename from
+		// Khi đọc ngược, file đổi tên được hiện theo tên cũ, nên tên đó không được có trong danh sách lần nữa. Còn trong index thì conflict không có bản nào để đổi tên từ đó
+		const renames = new Map(source.reversed || onIndex ? [...files.values()].flatMap((file) => file.oldPath === undefined ? [] : [[file.oldPath, file] as const]) : []);
+		const splitRename = (oldPath: string) => {
+			const file = renames.get(oldPath);
+			if (!file) {
+				return;
+			}
+			// A conflict is read once per version / Conflict được đọc mỗi bản một lần
+			renames.delete(oldPath);
+			files.set(oldPath, { path: oldPath, status: 'D', oldMode: file.oldMode, newMode: MISSING, submodule: file.oldMode === SUBMODULE, source });
+			oldIds.set(oldPath, oldIds.get(file.path)!);
+			oldIds.delete(file.path);
+			Object.assign(file, { status: 'A', oldPath: undefined, oldMode: MISSING, submodule: file.newMode === SUBMODULE });
+		};
+
 		for (const entry of (others?.stdout ?? '').split('\0')) {
 			if (!entry) {
 				continue;
@@ -185,16 +219,21 @@ export class GitDiff {
 				// Diffing against HEAD does not report conflicts, the index does / So với HEAD không báo conflict, index thì có
 				const name = entry.slice(entry.indexOf('\t') + 1);
 				conflicts.add(name);
+				if (keepsConflicts) {
+					splitRename(name);
+				}
 				const file = files.get(name);
-				if (file) {
+				if (file && !onIndex) {
 					file.status = '!';
-				} else if (target.kind === 'all') {
-					// Not different from HEAD, but still to be resolved / Không khác HEAD nhưng vẫn cần giải quyết
+				} else if (keepsConflicts) {
+					// Not different from HEAD, but still to be resolved. Against the index git reports modes and names that cannot be trusted
+					// Không khác HEAD nhưng vẫn cần giải quyết. Khi so với index thì mode và tên git báo không tin được
 					files.set(name, { path: name, status: '!', submodule: entry.split(' ')[1] === SUBMODULE, unchanged: true, source });
 				}
 				continue;
 			}
 			const name = entry.slice(2);
+			splitRename(name);
 			const removed = files.get(name);
 			if (removed?.status === 'D' && !removed.submodule) {
 				removed.recreated = true;
@@ -205,7 +244,7 @@ export class GitDiff {
 		}
 
 		for (const file of await this.findUnchanged(repoPath, [...unsure], oldIds, task)) {
-			if (target.kind === 'all' && conflicts.has(file.path)) {
+			if (keepsConflicts && conflicts.has(file.path)) {
 				file.unchanged = true;
 			} else {
 				files.delete(file.path);
@@ -218,9 +257,9 @@ export class GitDiff {
 
 	/**
 	 * Count changed lines for files from one `listFiles` call, keyed by path.
-	 * Files without an entry have no count: conflicts in the index, unchanged conflicts, recreated and nested-repo entries.
+	 * Files without an entry have no count: conflicts in the index, unchanged conflicts, recreated and nested-repo entries, deletions git reported as a conflict.
 	 * Đếm số dòng thay đổi cho các file của một lần `listFiles`, khoá là đường dẫn.
-	 * File không có trong kết quả là không đếm được: conflict trong index, conflict không đổi, file recreated, repo lồng.
+	 * File không có trong kết quả là không đếm được: conflict trong index, conflict không đổi, file recreated, repo lồng, file bị xoá mà git báo là conflict.
 	 */
 	async countLines(repoPath: string, files: CompareFile[], token?: CancellationToken): Promise<Map<string, LineCount>> {
 		const counts = new Map<string, LineCount>();
@@ -233,6 +272,7 @@ export class GitDiff {
 			['diff', ...DIFF_FLAGS, '--numstat', '-z', ...sourceArgs(files[0].source), '--'],
 			{ priority: Priority.Count, token }
 		);
+		const untracked = files.filter((file) => file.status === 'U' && !file.submodule);
 		const tokens = stdout.split('\0');
 		for (let i = 0; i < tokens.length && tokens[i]; i++) {
 			// The path itself may contain tabs / Đường dẫn có thể chứa ký tự tab
@@ -240,12 +280,20 @@ export class GitDiff {
 			// A rename leaves the path empty and puts both paths in the next two fields / Đổi tên thì đường dẫn trống, hai đường dẫn nằm ở hai trường kế tiếp
 			const name = inlinePath || tokens[i += 2];
 			const file = byPath.get(name);
-			if (file && !file.recreated && !file.unchanged && !isIndexConflict(file)) {
+			if (file && !inlinePath && file.oldPath === undefined && file.status === 'A') {
+				// Git still counts it against the old name, but `listFiles` made it a new file / Git vẫn đếm so với tên cũ, nhưng `listFiles` đã coi nó là file mới
+				if (!file.submodule) {
+					untracked.push(file);
+				}
+				continue;
+			}
+			// Git prints 0 and 0 for what it takes for a conflict, see `listFiles` / Git in 0 và 0 cho thứ nó coi là conflict, xem `listFiles`
+			const isMistaken = file?.status === 'D' && file.source.base.kind === 'index' && !!file.bytes && added === '0' && deleted === '0';
+			if (file && !file.recreated && !file.unchanged && !isIndexConflict(file) && !isMistaken) {
 				counts.set(name, { added: Number(added) || 0, deleted: Number(deleted) || 0, binary: added === '-' });
 			}
 		}
 
-		const untracked = files.filter((file) => file.status === 'U' && !file.submodule);
 		await Promise.all(Array.from({ length: WORKTREE_READERS }, async () => {
 			for (let file = untracked.pop(); file; file = untracked.pop()) {
 				throwIfCancelled(token);
@@ -327,29 +375,46 @@ export class GitDiff {
 	}
 
 	/**
-	 * List local and remote branches, without aliases such as `origin/HEAD`.
-	 * Lấy danh sách nhánh local và remote, bỏ các bí danh như `origin/HEAD`.
+	 * List local branches, remote branches, then tags with the newest first. Leaves out aliases such as `origin/HEAD` and tags that do not lead to a commit.
+	 * Lấy nhánh local, nhánh remote, rồi tới tag với tag mới nhất trước. Bỏ các bí danh như `origin/HEAD` và tag không dẫn tới commit.
 	 */
-	async listBranches(repoPath: string, token?: CancellationToken): Promise<BranchRef[]> {
-		const { stdout } = await this.git(
-			repoPath,
-			['for-each-ref', '--format=%(refname)%00%(objectname)%00%(HEAD)%00%(symref)', 'refs/heads', 'refs/remotes'],
-			{ priority: Priority.List, token }
-		);
-		const branches: BranchRef[] = [];
-		for (const line of stdout.split('\n')) {
-			const [ref, commit, head, symref] = line.split('\0');
+	async listRefs(repoPath: string, token?: CancellationToken): Promise<RefList> {
+		const options: GitOptions = { priority: Priority.List, token };
+		let tagError: string | undefined;
+		const [branches, short, tags] = await Promise.all([
+			this.git(repoPath, ['for-each-ref', '--format=%(refname)%00%(HEAD)%00%(symref)', 'refs/heads', 'refs/remotes'], options),
+			this.git(repoPath, ['rev-parse', '--verify', '--quiet', '--short', '--end-of-options', 'HEAD^{commit}'], { ...options, okCodes: [0, 1] }),
+			// On its own, because sorting by date would also reorder the branches / Gọi riêng, vì xếp theo ngày sẽ đổi luôn thứ tự nhánh
+			this.git(repoPath, ['for-each-ref', '--sort=-creatordate', '--format=%(refname)%00%(objecttype)%00%(*objecttype)', 'refs/tags'], options).catch((error) => {
+				if (error instanceof CompareCancelledError) {
+					throw error;
+				}
+				// One broken tag makes git fail, which must not hide the branches / Một tag hỏng là git báo lỗi, không được vì thế mà mất danh sách nhánh
+				tagError = error instanceof Error ? error.message : String(error);
+				return undefined;
+			}),
+		]);
+		const refs: PageRef[] = [];
+		const head: PageHead = { short: short.stdout.trim() || undefined };
+		for (const line of branches.stdout.split('\n')) {
+			const [ref, mark, symref] = line.split('\0');
 			if (ref && !symref) {
-				branches.push({
-					ref,
-					name: shortName(ref),
-					remote: ref.startsWith('refs/remotes/'),
-					current: head === '*',
-					commit,
-				});
+				const name = shortName(ref);
+				const current = mark === '*';
+				refs.push({ ref, name, kind: ref.startsWith('refs/remotes/') ? 'remote' : 'branch', current });
+				if (current) {
+					head.branch = name;
+				}
 			}
 		}
-		return branches;
+		for (const line of (tags?.stdout ?? '').split('\n')) {
+			const [ref, type, target] = line.split('\0');
+			// Older git looks through one level only, so a tag of a tag says `tag` / Git cũ chỉ xem qua một lớp, nên tag trỏ tới tag thì ghi `tag`
+			if (type === 'commit' || (type === 'tag' && (target === 'commit' || target === 'tag'))) {
+				refs.push({ ref, name: shortName(ref), kind: 'tag', current: false });
+			}
+		}
+		return { refs, head, tagError };
 	}
 
 	/**
@@ -392,33 +457,33 @@ export class GitDiff {
 	async describeEmpty(repoPath: string, target: Target, includeUntracked: boolean, token?: CancellationToken): Promise<EmptyInfo> {
 		const info: EmptyInfo = {};
 		try {
-			if (target.kind === 'all' || target.kind === 'staged') {
-				info.base = await this.resolveCommit(repoPath, 'HEAD', { token });
-			} else {
-				const { base, head } = target;
-				[info.base, info.head] = await Promise.all([base, head ?? 'HEAD'].map((ref) => this.resolveCommit(repoPath, ref, { token })));
-				// A branch can be deleted right after the list was read / Nhánh có thể bị xoá ngay sau khi đọc danh sách
-				if (!info.base || !info.head) {
-					return info;
-				}
+			const { base, head } = target;
+			const isDirect = base.startsWith(':');
+			const isUncommitted = head.startsWith(':');
+			// With only these two sides HEAD may have no commit, and swapping gives the same files / Khi chỉ có các vế này thì HEAD có thể chưa có commit, và đảo lại vẫn ra đúng các file đó
+			const isMirror = [base, head].every((side) => side === 'HEAD' || side.startsWith(':'));
+			const headName = !isUncommitted ? head : isMirror ? undefined : 'HEAD';
+			[info.base, info.head] = await Promise.all([isDirect ? undefined : base, headName].map((ref) => ref && this.resolveCommit(repoPath, ref, { token })));
+			// A branch can be deleted right after the list was read / Nhánh có thể bị xoá ngay sau khi đọc danh sách
+			if (!isMirror && ((!isDirect && !info.base) || !info.head)) {
+				return info;
+			}
+			if (info.base && info.head) {
 				const { stdout } = await this.git(repoPath, ['merge-base', info.base, info.head], { priority: Priority.List, token, okCodes: [0, 1] });
 				info.split = stdout.trim() || undefined;
-				if (head !== null) {
-					info.swapHelps = await this.hasChanges(repoPath, { kind: 'commits', base: head, head: base }, token);
-				}
-				// Only compare matters: new commits on base are not shown anyway. A commit never moves, so two commits need no check
-				// Chỉ vế compare có ý nghĩa: commit mới ở base vốn không được hiện. Commit không bao giờ đổi, nên so hai commit thì không cần xét
-				if (target.kind === 'refs' && head !== null && head !== base) {
-					await this.readUpstream(repoPath, base, head, info, token);
-				}
 			}
-			if (target.kind === 'staged') {
-				const all = await this.listFiles(repoPath, { kind: 'all' }, token, includeUntracked);
-				info.leftOut = all.length > 0 ? 'unstaged' : undefined;
-			} else if (!includeUntracked && (target.kind === 'all' || target.head === null)) {
-				const all = await this.listFiles(repoPath, target, token, true);
-				info.leftOut = all.length > 0 ? 'untracked' : undefined;
+			if (!includeUntracked && (base === ':worktree' || head === ':worktree')) {
+				info.leftOut = await this.hasChanges(repoPath, target, true, token) ? 'untracked' : undefined;
+			} else if (head === ':index' && !isDirect) {
+				info.leftOut = await this.hasChanges(repoPath, { base, head: ':worktree' }, includeUntracked, token) ? 'unstaged' : undefined;
 			}
+			// Only compare matters: new commits on base are not shown anyway. A commit never moves, so two commits need no check
+			// Chỉ vế compare có ý nghĩa: commit mới ở base vốn không được hiện. Commit không bao giờ đổi, nên so hai commit thì không cần xét
+			if (/^refs\/(heads|remotes)\//.test(head) && head !== base) {
+				await this.readUpstream(repoPath, base, head, info, includeUntracked, token);
+			}
+			// Last, because it fails when only a direct compare is possible, and the other hints must stay / Để cuối, vì sẽ lỗi khi hai vế chỉ so thẳng được, mà các gợi ý khác thì phải còn
+			info.swapHelps = !isMirror && await this.hasChanges(repoPath, { base: head, head: base }, includeUntracked, token);
 		} catch (error) {
 			if (error instanceof CompareCancelledError) {
 				throw error;
@@ -429,15 +494,19 @@ export class GitDiff {
 		return info;
 	}
 
-	/** Whether comparing two commits would list any file. / So hai commit thì có file nào không. */
-	private async hasChanges(repoPath: string, target: Target, token?: CancellationToken): Promise<boolean> {
+	/** Whether a compare would list any file. / Phép so này có ra file nào không. */
+	private async hasChanges(repoPath: string, target: Target, includeUntracked: boolean, token?: CancellationToken): Promise<boolean> {
+		if (target.base.startsWith(':') || target.head.startsWith(':')) {
+			// `--quiet` misses untracked files and can report a file whose timestamp alone changed / `--quiet` không thấy file untracked và có thể báo cả file chỉ đổi mốc thời gian
+			return (await this.listFiles(repoPath, target, token, includeUntracked)).length > 0;
+		}
 		const source = await this.resolveSource(repoPath, target, { token, order: ++this.lastListOrder });
 		const { code } = await this.git(repoPath, ['diff', ...DIFF_FLAGS, '--quiet', ...sourceArgs(source), '--'], { priority: Priority.List, token, okCodes: [0, 1] });
 		return code === 1;
 	}
 
 	/** Fill in `newer` and `fetch` for the compare branch, as of the last fetch. / Điền `newer` và `fetch` cho nhánh compare, theo lần fetch gần nhất. */
-	private async readUpstream(repoPath: string, base: string, head: string, info: EmptyInfo, token?: CancellationToken): Promise<void> {
+	private async readUpstream(repoPath: string, base: string, head: string, info: EmptyInfo, includeUntracked: boolean, token?: CancellationToken): Promise<void> {
 		if (head.startsWith('refs/remotes/')) {
 			info.fetch = { lastTime: await this.lastFetchTime(repoPath, token) };
 			return;
@@ -455,10 +524,13 @@ export class GitDiff {
 			return;
 		}
 		const behind = Number(/behind (\d+)/.exec(track)?.[1] ?? 0);
-		if (behind > 0 && await this.hasChanges(repoPath, { kind: 'refs', base, head: upstream }, token)) {
+		if (behind > 0 && await this.hasChanges(repoPath, { base, head: upstream }, includeUntracked, token)) {
 			info.newer = { name: shortName(upstream), behind };
 			// A branch with commits of its own would need a merge, which may not show the same files / Nhánh có commit riêng thì phải merge, và chưa chắc hiện cùng các file đó
-			if (!track.includes('ahead')) {
+			// Updating the current branch also moves HEAD and the files on disk, so with one of them as base there would still be no files
+			// Cập nhật nhánh hiện tại thì HEAD và file trên ổ đĩa cũng đổi theo, nên khi base là một trong số đó thì vẫn không có file nào
+			const movesBase = isCurrent === '*' && (base === 'HEAD' || base.startsWith(':'));
+			if (!track.includes('ahead') && !movesBase) {
 				Object.assign(info.newer, await updateCommand(shortName(head), remote, remoteRef, isCurrent === '*', worktree));
 			}
 		}
@@ -493,32 +565,64 @@ export class GitDiff {
 		});
 	}
 
+	/**
+	 * A base with commits is compared from where the sides split. The working tree and the index are no commits, so as base they are compared directly.
+	 * Base có commit thì so từ điểm hai vế tách nhau. Working tree và index không phải commit, nên khi làm base thì so thẳng.
+	 */
 	private async resolveSource(repoPath: string, target: Target, task: ListTask): Promise<DiffSource> {
-		if (target.kind === 'all' || target.kind === 'staged') {
-			const head = await this.resolveCommit(repoPath, 'HEAD', task);
-			return {
-				base: head ?? await this.emptyTree(repoPath, task),
-				head: { kind: target.kind === 'staged' ? 'index' : 'worktree' },
-			};
+		if (target.base.startsWith(':')) {
+			return this.resolveDirect(repoPath, target, task);
+		}
+		const uncommitted: DiffSource['head'] | undefined = target.head === ':worktree' ? { kind: 'worktree' }
+			: target.head === ':index' ? { kind: 'index' }
+			: undefined;
+		if (target.base === 'HEAD' && uncommitted) {
+			return { base: await this.headOrEmpty(repoPath, task), head: uncommitted, reversed: false };
 		}
 
-		const headName = target.head ?? 'HEAD';
-		const label = target.kind === 'commits' ? (hash: string) => hash.slice(0, 7) : shortName;
-		const [base, head] = await Promise.all([target.base, headName].map(async (ref) => {
-			const commit = await this.resolveCommit(repoPath, ref, task);
-			if (!commit) {
-				throw new Error(ref === 'HEAD' ? 'This repository has no commits yet.' : `Cannot find "${label(ref)}". It may have been deleted.`);
-			}
-			return commit;
-		}));
+		// What is not committed split from base where HEAD did / Phần chưa commit tách khỏi base ở cùng chỗ với HEAD
+		const headName = uncommitted ? 'HEAD' : target.head;
+		const [base, head] = await Promise.all([target.base, headName].map((ref) => this.requireCommit(repoPath, ref, task)));
 		const mergeBase = await this.git(repoPath, ['merge-base', base, head], { priority: Priority.List, ...task, okCodes: [0, 1] });
 		if (mergeBase.code === 1) {
-			throw new Error(`"${label(target.base)}" and "${label(headName)}" have no common commit.`);
+			throw new Error(`"${sideLabel(target.base)}" and "${sideLabel(headName)}" have no common commit.`);
 		}
 		return {
-			base: mergeBase.stdout.trim(),
-			head: target.head === null ? { kind: 'worktree' } : { kind: 'commit', commit: head },
+			base: { kind: 'commit', commit: mergeBase.stdout.trim() },
+			head: uncommitted ?? { kind: 'commit', commit: head },
+			reversed: false,
 		};
+	}
+
+	/** The base is the working tree or the index. / Base là working tree hoặc index. */
+	private async resolveDirect(repoPath: string, { base, head }: Target, task: ListTask): Promise<DiffSource> {
+		if (base === head) {
+			throw new Error('Choose two different sides.');
+		}
+		if (head.startsWith(':')) {
+			return { base: { kind: 'index' }, head: { kind: 'worktree' }, reversed: base === ':worktree' };
+		}
+		// Git's `-R` fails for a blob against a file on disk, so read forward and let the page side turn it round
+		// `-R` của git báo lỗi khi so blob với file trên ổ đĩa, nên đọc theo chiều xuôi rồi phía trang lật lại
+		return {
+			base: head === 'HEAD' ? await this.headOrEmpty(repoPath, task) : { kind: 'commit', commit: await this.requireCommit(repoPath, head, task) },
+			head: { kind: base === ':worktree' ? 'worktree' : 'index' },
+			reversed: true,
+		};
+	}
+
+	/** Before the first commit everything is new. / Chưa có commit nào thì mọi thứ đều là mới. */
+	private async headOrEmpty(repoPath: string, task: ListTask): Promise<DiffSource['base']> {
+		const commit = await this.resolveCommit(repoPath, 'HEAD', task);
+		return { kind: 'commit', commit: commit ?? await this.emptyTree(repoPath, task) };
+	}
+
+	private async requireCommit(repoPath: string, ref: string, task: ListTask): Promise<string> {
+		const commit = await this.resolveCommit(repoPath, ref, task);
+		if (!commit) {
+			throw new Error(ref === 'HEAD' ? 'This repository has no commits yet.' : `Cannot find "${sideLabel(ref)}". It may have been deleted.`);
+		}
+		return commit;
 	}
 
 	private async resolveCommit(repoPath: string, ref: string, task: Partial<ListTask>): Promise<string | undefined> {
@@ -741,8 +845,18 @@ export class GitDiff {
 	}
 }
 
+/** Whether a side is a full commit hash; ref names start with `refs/`. / Một vế có phải mã commit đầy đủ không; tên ref thì bắt đầu bằng `refs/`. */
+export function isHash(side: string): boolean {
+	return /^[0-9a-f]{40,64}$/.test(side);
+}
+
 function shortName(ref: string): string {
-	return ref.replace(/^refs\/(heads|remotes)\//, '');
+	return ref.replace(/^refs\/(heads|remotes|tags)\//, '');
+}
+
+/** How an error message names a side. / Cách thông báo lỗi gọi tên một vế. */
+function sideLabel(side: string): string {
+	return isHash(side) ? side.slice(0, 7) : shortName(side);
 }
 
 /** How the user can move a branch up to its upstream. / Cách người dùng đưa một nhánh lên bằng upstream của nó. */
@@ -766,13 +880,15 @@ function fileArgs(file: CompareFile): string[] {
 	if (file.status === 'U') {
 		return ['--no-index', '--', '/dev/null', file.path];
 	}
-	if (file.recreated) {
-		return [`${file.source.base}:${file.path}`, '--', literalPath(file.path)];
-	}
 	const { base, head } = file.source;
+	// `:0:path` is the version in the index / `:0:path` là bản trong index
+	const baseBlob = (name: string) => `${base.kind === 'commit' ? base.commit : ':0'}:${name}`;
+	if (file.recreated) {
+		return [baseBlob(file.path), '--', literalPath(file.path)];
+	}
 	if (isNestedRename(file)) {
 		// Each path covers or sits in the other, so name both versions instead / Đường dẫn này bao hoặc nằm trong đường dẫn kia, nên chỉ đích danh hai bản
-		const old = `${base}:${file.oldPath}`;
+		const old = baseBlob(file.oldPath!);
 		return head.kind === 'worktree'
 			? [old, '--', literalPath(file.path)]
 			: [old, `${head.kind === 'commit' ? head.commit : ':0'}:${file.path}`, '--'];
@@ -809,15 +925,53 @@ async function isGone(repoPath: string, file: CompareFile): Promise<boolean> {
 	return !stat || stat.isDirectory();
 }
 
-function sourceArgs(source: DiffSource): string[] {
-	switch (source.head.kind) {
-		case 'index':
-			return ['--cached', source.base];
-		case 'commit':
-			return [source.base, source.head.commit];
-		default:
-			return [source.base];
+function sourceArgs({ base, head }: DiffSource): string[] {
+	if (base.kind === 'index') {
+		// Without a commit git compares the index with the files on disk / Không có commit thì git so index với file trên ổ đĩa
+		return [];
 	}
+	switch (head.kind) {
+		case 'index':
+			return ['--cached', base.commit];
+		case 'commit':
+			return [base.commit, head.commit];
+		default:
+			return [base.commit];
+	}
+}
+
+/**
+ * The same change read the other way round: applied to the new version, it gives the old one.
+ * Cùng thay đổi nhưng đọc theo chiều ngược lại: áp lên bản mới thì ra bản cũ.
+ */
+export function flipHunks(hunks: Hunk[]): Hunk[] {
+	const flipped = hunks.map(({ oldStart, oldLines, newStart, newLines, heading, rows }): Hunk => {
+		const next: DiffRow[] = [];
+		let added: DiffRow[] = [];
+		for (const { kind, oldLine, newLine, ...rest } of rows) {
+			const row: DiffRow = { ...rest, kind: kind === 'add' ? 'delete' : kind === 'delete' ? 'add' : kind };
+			if (newLine !== undefined) {
+				row.oldLine = newLine;
+			}
+			if (oldLine !== undefined) {
+				row.newLine = oldLine;
+			}
+			// Deleted lines come first in each block, as git writes them / Trong mỗi khối, dòng xoá đứng trước như cách git ghi
+			if (row.kind === 'add') {
+				added.push(row);
+				continue;
+			}
+			if (row.kind === 'context') {
+				next.push(...added);
+				added = [];
+			}
+			next.push(row);
+		}
+		return { oldStart: newStart, oldLines: newLines, newStart: oldStart, newLines: oldLines, heading, rows: [...next, ...added] };
+	});
+	// A type change deletes the whole file, then adds the other one / Đổi loại file thì xoá cả file rồi mới thêm file kia
+	const isTypeChange = hunks.length === 2 && hunks[0].newStart === 0 && hunks[1].oldStart === 0;
+	return isTypeChange ? flipped.reverse() : flipped;
 }
 
 /**
@@ -852,7 +1006,7 @@ function parseRaw(stdout: string, source: DiffSource): { files: Map<string, Comp
 
 /** An unmerged file has no single version in the index to compare. / File chưa merge không có một bản duy nhất trong index để so. */
 function isIndexConflict(file: CompareFile): boolean {
-	return file.status === '!' && file.source.head.kind === 'index';
+	return file.status === '!' && (file.source.head.kind === 'index' || file.source.base.kind === 'index');
 }
 
 /** Whether there are two sides to compare. / Có đủ hai vế để so không. */

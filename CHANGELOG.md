@@ -5,10 +5,15 @@ All notable changes to the "focusor" extension will be documented in this file.
 ## [Unreleased]
 
 ### Added
-- **Compare**: A button on each section, and in the form, that swaps the two sides. It works for branches and commits.
+- **Compare**: Each side can now be `HEAD`, the working tree, the staged changes, a branch, a remote branch, a tag or a commit, in any combination, such as a branch with a commit or the working tree with a branch.
+- **Compare**: Quick choices in the form for all changes, staged changes and, new, unstaged changes.
+- **Compare**: A button on each section, and in the form, that swaps the two sides. It works for every combination.
 - **Compare**: A section without changes now says what was compared, with the commit of each side and where they split, and suggests what to try: swap the sides, use the upstream when the Compare branch is behind it, or fetch, with the time of the last fetch. It suggests the first two only when they would show files, and points out hidden untracked files and changes that are not staged. Focusor does not run these commands for you.
 
 ### Changed
+- **Compare**: The form no longer asks for the kind of comparison first. Each side has one box that searches branches, tags and commits together.
+- **Compare**: When Base is the working tree or the staged changes, the two sides are compared directly and the section says `direct`. Every other comparison still starts where the two sides split.
+- **Compare**: Sections for all changes and staged changes now show their direction too, such as `base: HEAD ← compare: Working tree`.
 - **Compare**: The two sides are now called Base and Compare instead of A and B, and sections show the direction as `base: main ← compare: feature`, like a pull request.
 - **Compare**: Add Repository, Refresh, Edit, Fetch and Open in New Tab are now icons with tooltips.
 

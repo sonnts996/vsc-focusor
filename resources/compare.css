@@ -73,14 +73,15 @@ button.row { display: flex; gap: 6px; }
 .repo.choosing { min-height: 100vh; }
 .choice { display: flex; flex-direction: column; gap: 12px; max-width: 640px; padding: 12px; }
 .choice .note { padding: 0; }
-.kinds { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0; padding: 0; border: 0; }
-.kinds > legend, .picker > label { padding: 0; margin-bottom: 4px; color: var(--vscode-descriptionForeground); }
-.kinds > label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-/* The button color is black in high contrast, which would look unchecked / Ở theme tương phản cao, màu nút là đen nên trông như chưa chọn */
-.kinds input { margin: 0; accent-color: var(--vscode-focusBorder); }
-.vscode-dark .kinds input, .vscode-high-contrast:not(.vscode-high-contrast-light) .kinds input { color-scheme: dark; }
-/* VS Code gives every focused input its own outline / VS Code tự đặt viền riêng cho mọi input đang focus */
-.kinds input:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.caption, .picker > label { padding: 0; margin-bottom: 4px; color: var(--vscode-descriptionForeground); }
+.quick { display: flex; flex-wrap: wrap; gap: 6px; }
+/* The border marks the choice where the theme has no such background / Viền đánh dấu lựa chọn ở theme không có màu nền này */
+.quick > .button[aria-pressed="true"] {
+	color: var(--vscode-inputOption-activeForeground, inherit); background: var(--vscode-inputOption-activeBackground);
+	border-color: var(--vscode-contrastActiveBorder, var(--vscode-inputOption-activeBorder, transparent));
+}
+/* Outside the border, which may have the same color / Nằm ngoài viền, vì viền có thể cùng màu */
+.quick > .button:focus { outline-offset: 1px; }
 .sides { display: flex; flex-wrap: wrap; gap: 12px; }
 .sides > .picker { flex: 1 1 220px; }
 /* In line with the text boxes, below their labels / Ngang hàng với ô nhập, dưới nhãn */
@@ -99,19 +100,22 @@ button.row { display: flex; gap: 6px; }
 .picker input:focus, .find input:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .options {
 	position: absolute; top: 100%; left: 0; right: 0; z-index: 3;
-	max-height: 220px; overflow: auto;
+	max-height: min(330px, 50vh); overflow: auto;
 	border: 1px solid var(--vscode-dropdown-border, var(--vscode-contrastBorder, transparent));
 	color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-listBackground, var(--vscode-dropdown-background));
 	box-shadow: 0 2px 8px var(--vscode-widget-shadow, transparent);
 }
-.option, .options > .more { display: flex; gap: 8px; height: 22px; line-height: 22px; padding: 0 6px; white-space: nowrap; }
+.option, .options .more, .group-name { display: flex; gap: 8px; height: 22px; line-height: 22px; padding: 0 6px; white-space: nowrap; }
 .option { cursor: pointer; }
 .option > span { overflow: hidden; text-overflow: ellipsis; }
 .option > span:first-child { flex: 0 1 auto; }
 .option > .detail { flex: 1 1 0; }
 /* A long commit subject still leaves room for the date / Tiêu đề commit dài vẫn chừa chỗ cho ngày */
 .option > .detail:not(:empty) { min-width: 14ch; }
-.detail, .options > .more { color: var(--vscode-descriptionForeground); }
+.group-name { font-size: .85em; font-weight: 600; text-transform: uppercase; }
+/* Items sit under the name of their group / Các mục nằm thụt vào dưới tên nhóm */
+[role="group"] > .option, [role="group"] > .more { padding-left: 16px; }
+.detail, .group-name, .options .more { color: var(--vscode-descriptionForeground); }
 .option:hover { background: var(--vscode-list-hoverBackground); outline: 1px dashed var(--vscode-contrastActiveBorder, transparent); outline-offset: -1px; }
 .option[aria-selected] { color: var(--vscode-list-activeSelectionForeground); background: var(--vscode-list-activeSelectionBackground); outline: 1px solid var(--vscode-contrastActiveBorder, transparent); outline-offset: -1px; }
 .option[aria-selected] > .detail { color: inherit; opacity: .8; }

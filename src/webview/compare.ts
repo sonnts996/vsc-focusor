@@ -1,5 +1,5 @@
 import type { DiffRow, EmptyInfo, FileMenuContext, Hunk, MessageFromPage, MessageToPage, PageCommand, PageCount, PageFile, PagePatch, PageRepo, PageSection, PageSettings, Target, ViewMode } from '../compare/protocol';
-import { CANNOT_SWAP, CompareForm, SWAP_LABEL } from './compareForm.js';
+import { CompareForm, isUncommitted, sideName, SWAP_LABEL } from './compareForm.js';
 import { DiffView, Layout, readingOrder } from './diffTable.js';
 import { element, iconButton, setIcon } from './dom.js';
 import { fileTree, statusBadge } from './fileTree.js';
@@ -576,7 +576,7 @@ function openEditForm(view: RepoView): void {
 	const { repo, target } = view.section;
 	view.form = new CompareForm({
 		initial: { path: repo.path, target },
-		needBranches,
+		needRefs,
 		needCommits,
 		onCompare: (path, choice) => vscode.postMessage({ type: 'compare', repo: repos.indexOf(view), path, target: choice }),
 		onCancel: () => {
@@ -613,7 +613,7 @@ function openAddForm(): void {
 	const bar = element('div', 'bar');
 	bar.append(element('h2', '', repos.length === 0 ? 'Compare Changes' : 'Add Repository'));
 	const form = new CompareForm({
-		needBranches,
+		needRefs,
 		needCommits,
 		onCompare: (path, target) => vscode.postMessage({ type: 'compare', path, target }),
 		onCancel: repos.length === 0 ? undefined : () => {
@@ -649,27 +649,17 @@ function updateForms(): void {
 	addButton.title = free.length === 0 && !adding ? 'Add Repository: every open repository is already on this page' : 'Add Repository';
 }
 
-function needBranches(path: string): void {
-	vscode.postMessage({ type: 'listBranches', path });
+function needRefs(path: string): void {
+	vscode.postMessage({ type: 'listRefs', path });
 }
 
 function needCommits(path: string, hash?: string): void {
 	vscode.postMessage({ type: 'listCommits', path, hash });
 }
 
-/** Short names of both sides. / Tên ngắn của hai vế. */
-function sideNames({ kind, base, head }: Extract<Target, { base: string }>): { base: string; head: string } {
-	const short = (ref: string) => kind === 'commits' ? ref.slice(0, 7) : ref.replace(/^refs\/(heads|remotes)\//, '');
-	return { base: short(base), head: head === null ? 'Working tree' : short(head) };
-}
-
-function targetName(target: Target): string {
-	if (target.kind === 'all' || target.kind === 'staged') {
-		return target.kind === 'all' ? 'All changes' : 'Staged';
-	}
-	// Written like a pull request, so the direction is clear / Viết như pull request để thấy rõ chiều so
-	const { base, head } = sideNames(target);
-	return `base: ${base} ← compare: ${head}`;
+/** Written like a pull request, so the direction is clear. / Viết như pull request để thấy rõ chiều so. */
+function targetName({ base, head }: Target): string {
+	return `base: ${sideName(base)} ← compare: ${sideName(head)}${isUncommitted(base) ? ' · direct' : ''}`;
 }
 
 /** The tooltip repeats the choice, which is cut off when the page is narrow. / Tooltip nhắc lại lựa chọn, vì trang hẹp thì phần đó bị cắt. */
@@ -683,11 +673,9 @@ function swapSides(repo: number): void {
 	vscode.postMessage({ type: 'swap', repo, run: repos[repo].section.run });
 }
 
-function updateSwapButton({ section: { target }, swap, form }: RepoView): void {
+function updateSwapButton({ swap, form }: RepoView): void {
 	// The form has its own button / Form có nút riêng
-	swap.hidden = target.kind === 'all' || target.kind === 'staged' || form !== undefined;
-	swap.disabled = !swap.hidden && 'head' in target && target.head === null;
-	swap.title = swap.disabled ? CANNOT_SWAP : SWAP_LABEL;
+	swap.hidden = form !== undefined;
 }
 
 /** Returns a function that scrolls back to where the page is now. / Trả về hàm cuộn lại đúng chỗ trang đang đứng. */
@@ -743,25 +731,23 @@ function showFiles(repo: number, files: PageFile[], empty?: EmptyInfo): void {
 /** Says what was compared, why there are no files, and what the user can try. / Nói rõ đã so gì, vì sao không có file nào, và người dùng có thể thử gì. */
 function emptyContent(repo: number, info: EmptyInfo = {}): HTMLElement[] {
 	const { target } = repos[repo].section;
-	const shortHash = (hash?: string) => hash?.slice(0, 7) ?? 'no commit';
-	if (target.kind === 'all' || target.kind === 'staged') {
-		const isStaged = target.kind === 'staged';
-		return [
-			element('p', 'note', 'No changes.'),
-			factList([['Base', info.base ? `HEAD, commit ${shortHash(info.base)}` : 'no commit yet'], ['Compare', isStaged ? 'staged changes' : 'files on disk']]),
-			...hintList(leftOutHints(info)),
-		];
-	}
-	const { base, head } = sideNames(target);
-	const isWorkingTree = target.head === null;
+	const [base, head] = [target.base, target.head].map(sideName);
+	const isDirect = isUncommitted(target.base);
+	const isHeadUncommitted = isUncommitted(target.head);
+	const isStaged = target.head === ':index';
 	const isSame = target.base === target.head || (info.base !== undefined && info.base === info.head);
 	const isContained = info.head !== undefined && info.split === info.head;
 	const hints = leftOutHints(info);
 	let reason = 'No changes.';
-	if (isWorkingTree) {
-		reason = isContained
-			? `No changes. The current commit is already part of ${base}, and there are no uncommitted changes${info.leftOut ? ' in tracked files' : ''}.`
-			: `No changes. The ${info.leftOut ? 'tracked files' : 'files'} on disk are the same as when the current branch split from ${base}.`;
+	if (isDirect) {
+		reason = `No changes. ${base} and ${head} have the same ${info.leftOut ? 'tracked files' : 'files'}.`;
+	} else if (isHeadUncommitted) {
+		// Compared with HEAD, the facts below say it all / So với HEAD thì phần bên dưới đã nói đủ
+		if (isContained) {
+			reason = `No changes. The current commit is already part of ${base}, and ${isStaged ? 'nothing is staged' : `there are no uncommitted changes${info.leftOut ? ' in tracked files' : ''}`}.`;
+		} else if (info.split) {
+			reason = `No changes. The ${isStaged ? 'staged files' : info.leftOut ? 'tracked files on disk' : 'files on disk'} are the same as when the current branch split from ${base}.`;
+		}
 	} else if (isSame) {
 		reason = 'No changes. Base and compare are the same commit.';
 	} else if (isContained) {
@@ -772,7 +758,11 @@ function emptyContent(repo: number, info: EmptyInfo = {}): HTMLElement[] {
 	if (info.swapHelps) {
 		const swap = element('button', 'button secondary', SWAP_LABEL);
 		swap.addEventListener('click', () => swapSides(repo));
-		hints.push([`To see what ${base} changed instead, swap the two sides. `, swap]);
+		// The other direction can be compared in another way / Chiều ngược lại có thể được so theo cách khác
+		const result = isHeadUncommitted ? `every difference from ${head} to ${base}`
+			: isDirect ? `what the ${target.base === ':index' ? 'staged files' : 'files on disk'} changed since the current branch split from ${head}`
+			: `what ${base} changed`;
+		hints.push([`To see ${result} instead, swap the two sides. `, swap]);
 	}
 	if (info.newer) {
 		const { name, behind, update, folder } = info.newer;
@@ -786,13 +776,18 @@ function emptyContent(repo: number, info: EmptyInfo = {}): HTMLElement[] {
 		const why = upstream ? `To check whether ${upstream} has newer commits than ${head}, run ` : `To get newer commits of ${head}, if there are any, run `;
 		hints.push([`${time} ${why}`, code('git fetch --all'), ' and press Refresh.']);
 	}
-	const side = (name: string, hash?: string) => target.kind === 'commits' ? name : `${name}, commit ${shortHash(hash)}`;
-	const facts: [string, string][] = [
-		['Base', side(base, info.base)],
-		['Compare', isWorkingTree ? `files on disk, on top of commit ${shortHash(info.head)}` : side(head, info.head)],
-	];
+	const describe = (side: string, hash?: string) => {
+		if (isUncommitted(side)) {
+			return `${side === ':index' ? 'staged changes' : 'files on disk'}${hash ? `, on top of commit ${hash.slice(0, 7)}` : ''}`;
+		}
+		if (!hash) {
+			return side === 'HEAD' ? 'no commit yet' : sideName(side);
+		}
+		return side === hash ? sideName(side) : `${sideName(side)}, commit ${hash.slice(0, 7)}`;
+	};
+	const facts: [string, string][] = [['Base', describe(target.base, info.base)], ['Compare', describe(target.head, info.head)]];
 	if (info.split) {
-		facts.push(['Split at', `commit ${shortHash(info.split)}`]);
+		facts.push(['Split at', `commit ${info.split.slice(0, 7)}`]);
 	}
 	return [element('p', 'note', reason), factList(facts), ...hintList(hints)];
 }
@@ -801,7 +796,7 @@ function emptyContent(repo: number, info: EmptyInfo = {}): HTMLElement[] {
 function leftOutHints({ leftOut }: EmptyInfo): (string | Node)[][] {
 	switch (leftOut) {
 		case 'unstaged':
-			return [['There are changes that are not staged. Choose All changes to see them.']];
+			return [['There are changes that are not staged. Choose Working tree as Compare to see them.']];
 		case 'untracked':
 			return [['There are untracked files, hidden by the setting ', code('git.untrackedChanges'), '. Change it and press Refresh to see them.']];
 		default:
@@ -1423,7 +1418,7 @@ function buttonContent(view: FileView, kind: 'load' | 'open'): HTMLElement {
 	return box;
 }
 
-function patchContent(view: FileView, { hunks, stale }: PagePatch, { kind }: Target): HTMLElement {
+function patchContent(view: FileView, { hunks, stale }: PagePatch, { base, head }: Target): HTMLElement {
 	const { file } = view;
 	if (stale) {
 		return element('p', 'note', 'This file changed after it was listed. Press Refresh to see it.');
@@ -1432,7 +1427,7 @@ function patchContent(view: FileView, { hunks, stale }: PagePatch, { kind }: Tar
 		return element('p', 'note', submoduleNote(hunks));
 	}
 	if (file.status === '!' && hunks.length === 0) {
-		return element('p', 'note', kind === 'staged' ? 'Conflict, not resolved yet: there is no staged version to show.' : 'Conflict, not resolved yet: no difference from HEAD.');
+		return element('p', 'note', base === ':index' || head === ':index' ? 'Conflict, not resolved yet: there is no staged version to show.' : 'Conflict, not resolved yet: no difference from HEAD.');
 	}
 	if (hunks.length === 0) {
 		return element('p', 'note', 'No text changes.');
@@ -1601,9 +1596,9 @@ window.addEventListener('message', ({ data }: MessageEvent<MessageToPage>) => {
 			openRepos = data.repos;
 			updateForms();
 			break;
-		case 'branches':
+		case 'refs':
 			for (const form of [adding?.form, ...repos.map((view) => view.form)]) {
-				form?.setBranches(data.path, data.branches, data.error);
+				form?.setRefs(data.path, data.refs, data.head, data.error);
 			}
 			break;
 		case 'commits':

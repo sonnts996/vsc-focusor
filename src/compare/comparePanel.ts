@@ -2,8 +2,8 @@ import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { CompareCancelledError, CompareFile, GitDiff, LineCount, MISSING } from './gitDiff';
-import type { EmptyInfo, FileMenuContext, MessageFromPage, MessageToPage, PageCommand, PageCommit, PageCount, PageFile, PageRepo, PageSection, PageSettings, Target, ViewMode } from './protocol';
+import { CompareCancelledError, CompareFile, flipHunks, GitDiff, isHash, LineCount, MISSING } from './gitDiff';
+import type { EmptyInfo, FileMenuContext, MessageFromPage, MessageToPage, PageCommand, PageCommit, PageCount, PageFile, PageRepo, PageSection, PageSettings, Side, Target, ViewMode } from './protocol';
 
 export interface CompareRepo extends PageRepo {
 	includeUntracked: boolean;
@@ -77,7 +77,7 @@ export class ComparePanel {
 	private readonly id = ComparePanel.nextId++;
 	private readonly sections: Section[] = [];
 	private readonly cancellation = new vscode.CancellationTokenSource();
-	/** Repos, branches and commits the page may choose, by repo path. / Repo, nhánh và commit trang được phép chọn, theo đường dẫn repo. */
+	/** Repos, refs and commits the page may choose, by repo path. / Repo, ref và commit trang được phép chọn, theo đường dẫn repo. */
 	private offered = new Map<string, Offer>();
 	private nextRun = 1;
 	private ready = false;
@@ -191,8 +191,8 @@ export class ComparePanel {
 			case 'ready':
 				this.sendAll();
 				break;
-			case 'listBranches':
-				void this.sendBranches(message.path);
+			case 'listRefs':
+				void this.sendRefs(message.path);
 				break;
 			case 'listCommits':
 				void this.sendCommits(message.path, message.hash);
@@ -233,20 +233,20 @@ export class ComparePanel {
 		return [...this.offered.values()].map(({ repo }) => ({ name: repo.name, path: repo.path }));
 	}
 
-	private async sendBranches(repoPath: string): Promise<void> {
+	private async sendRefs(repoPath: string): Promise<void> {
 		if (!this.offered.has(repoPath)) {
 			return;
 		}
 		try {
-			const branches = await this.host.gitDiff.listBranches(repoPath, this.cancellation.token);
+			const { refs, head, tagError } = await this.host.gitDiff.listRefs(repoPath, this.cancellation.token);
 			const offer = this.offered.get(repoPath);
 			if (offer) {
-				offer.refs = new Set(branches.map(({ ref }) => ref));
-				this.post({ type: 'branches', path: repoPath, branches: branches.map(({ ref, name, current }) => ({ ref, name, current })) });
+				offer.refs = new Set(refs.map(({ ref }) => ref));
+				this.post({ type: 'refs', path: repoPath, refs, head, error: tagError && `Cannot list tags. ${tagError}` });
 			}
 		} catch (error) {
 			if (!(error instanceof CompareCancelledError)) {
-				this.post({ type: 'branches', path: repoPath, branches: [], error: errorText(error) });
+				this.post({ type: 'refs', path: repoPath, refs: [], head: {}, error: `Cannot list branches and tags. ${errorText(error)}` });
 			}
 		}
 	}
@@ -289,23 +289,24 @@ export class ComparePanel {
 			}
 		} catch (error) {
 			if (!(error instanceof CompareCancelledError) && (list === undefined || offer()?.commitLists === list)) {
-				this.post({ type: 'commits', path: repoPath, commits: [], error: errorText(error) });
+				this.post({ type: 'commits', path: repoPath, commits: [], error: `Cannot list commits. ${errorText(error)}` });
 			}
 		}
 	}
 
 	/** Commits a repo is compared by on this page. / Các commit mà trang này đang dùng để so một repo. */
 	private usedCommits(repoPath: string): string[] {
-		return this.sections.flatMap(({ repo, target }) => repo.path === repoPath && target.kind === 'commits' ? [target.base, target.head] : []);
+		return this.sections.flatMap(({ repo, target }) => repo.path === repoPath ? [target.base, target.head].filter(isHash) : []);
 	}
 
 	/** Only accept what this page was offered. / Chỉ nhận những gì đã gửi cho trang chọn. */
 	private compare(index = this.sections.length, repoPath: string, target: Target): void {
 		const offer = this.offered.get(repoPath);
 		const hasCommit = (hash: string) => offer?.commits?.some((commit) => commit.hash === hash);
-		const allowed = target?.kind === 'all' || target?.kind === 'staged'
-			|| (target?.kind === 'refs' && offer?.refs.has(target.base) && (target.head === null || offer.refs.has(target.head)))
-			|| (target?.kind === 'commits' && hasCommit(target.base) && hasCommit(target.head));
+		const allows = (side?: Side) => side !== undefined && (side === 'HEAD' || side === ':worktree' || side === ':index' || offer?.refs.has(side) || hasCommit(side));
+		const { base, head }: Partial<Target> = target ?? {};
+		// The working tree or the index has nothing to compare with itself / Working tree hoặc index không có gì để so với chính nó
+		const allowed = allows(base) && allows(head) && !(base === head && base?.startsWith(':'));
 		const inUse = this.sections.some(({ repo }, i) => i !== index && repo.path === repoPath);
 		if (!offer || !allowed || inUse || (index !== this.sections.length && !this.sections[index])) {
 			console.warn('Focusor: ignored a compare request that was not offered');
@@ -315,17 +316,17 @@ export class ComparePanel {
 	}
 
 	/**
-	 * Uses the choice kept here, so it also works in a tab that never asked for the branches or commits.
-	 * Dùng lựa chọn đang giữ ở đây, nên chạy được cả ở tab chưa từng hỏi danh sách nhánh hay commit.
+	 * Uses the choice kept here, so it also works in a tab that never asked for the refs or commits.
+	 * Dùng lựa chọn đang giữ ở đây, nên chạy được cả ở tab chưa từng hỏi danh sách ref hay commit.
 	 */
 	private swap(index: number, run: number): void {
 		// The section may have been compared again after the click / Section có thể đã được so lại sau khi bấm
 		const section = this.sections.find((item, i) => i === index && item.run === run);
-		if (!section || section.target.kind === 'all' || section.target.kind === 'staged' || section.target.head === null) {
+		if (!section) {
 			return;
 		}
-		const { kind, base, head } = section.target;
-		this.startSection(index, this.currentRepo(section), { kind, base: head, head: base });
+		const { base, head } = section.target;
+		this.startSection(index, this.currentRepo(section), { base: head, head: base });
 	}
 
 	private startSection(index: number, repo: CompareRepo, target: Target): void {
@@ -404,7 +405,7 @@ export class ComparePanel {
 			// The section may have been replaced meanwhile / Trong lúc đó section có thể đã bị thay
 			const section = find();
 			await Promise.all([
-				this.sendBranches(repoPath),
+				this.sendRefs(repoPath),
 				this.offered.get(repoPath)?.commitLists ? this.sendCommits(repoPath) : undefined,
 				section && this.reload(section),
 			]);
@@ -472,10 +473,13 @@ export class ComparePanel {
 			if (files.length === 0) {
 				section.empty = await this.host.gitDiff.describeEmpty(repoPath, section.target, includeUntracked, token);
 			}
+			if (files[0]?.source.reversed) {
+				// A rename is shown under its other name / File đổi tên được hiện theo tên kia
+				files.sort((a, b) => (pagePaths(a).path < pagePaths(b).path ? -1 : 1));
+			}
 			section.pageFiles = await Promise.all(files.map(async (file) => ({
-				path: file.path,
-				oldPath: file.oldPath,
-				status: file.status,
+				...pagePaths(file),
+				status: pageStatus(file),
 				submodule: file.submodule,
 				local: !file.submodule && await isOnDisk(repoPath, file),
 			})));
@@ -533,7 +537,7 @@ export class ComparePanel {
 			}
 			const { hunks, binary, tooLarge, stale } = await gitDiff.loadPatch(repoPath, file, token, force ? MAX_PATCH_BYTES : LARGE_PATCH_BYTES);
 			const openOnly = binary || (force && tooLarge) || hunks.some(({ rows }) => rows.some(({ text }) => text.length > MAX_LINE_LENGTH));
-			this.postFor(section, (repo) => ({ type: 'patch', repo, file: fileIndex, patch: { hunks: openOnly ? [] : hunks, openOnly, large: tooLarge, stale } }));
+			this.postFor(section, (repo) => ({ type: 'patch', repo, file: fileIndex, patch: { hunks: openOnly ? [] : file.source.reversed ? flipHunks(hunks) : hunks, openOnly, large: tooLarge, stale } }));
 		} catch (error) {
 			if (!(error instanceof CompareCancelledError)) {
 				this.postFor(section, (repo) => ({ type: 'patchError', repo, file: fileIndex, message: errorText(error) }));
@@ -542,8 +546,8 @@ export class ComparePanel {
 	}
 
 	/**
-	 * Open the newer side of a file in a new tab, or the older side when the file was deleted.
-	 * Mở vế mới của một file trong tab mới, hoặc vế cũ khi file đã bị xoá.
+	 * Open the compare side of a file in a new tab, or the base side when the page shows the file as deleted.
+	 * Mở vế compare của một file trong tab mới, hoặc vế base khi trang hiện file là đã xoá.
 	 */
 	private async openFile(index: number, run: number, fileIndex: number): Promise<void> {
 		const section = this.sections[index];
@@ -551,21 +555,25 @@ export class ComparePanel {
 		if (!file) {
 			return;
 		}
-		const { base, head } = file.source;
-		const deleted = file.status === 'D' || file.newMode === MISSING;
-		if (head.kind === 'worktree' && !deleted) {
+		const { base, head, reversed } = file.source;
+		// Untracked files and some conflicts have no mode; the copy on disk is the one to open / File untracked và một số conflict không có mode; bản cần mở là bản trên ổ đĩa
+		const inBase = (file.oldMode ?? MISSING) !== MISSING;
+		const inHead = file.status !== 'D' && file.newMode !== MISSING;
+		const opensBase = reversed ? inBase : !inHead;
+		const side = opensBase ? base : head;
+		if (side.kind === 'worktree') {
 			await ComparePanel.openFromDisk(section.repo.path, file);
 			return;
 		}
-		const newer = head.kind === 'commit' ? head.commit : '';
-		const uri = this.host.toGitUri(path.join(section.repo.path, file.path), deleted ? base : newer);
+		const ref = side.kind === 'commit' ? side.commit : '';
+		const name = opensBase ? file.oldPath ?? file.path : file.path;
+		const uri = this.host.toGitUri(path.join(section.repo.path, name), ref);
 		if (!uri) {
 			vscode.window.showWarningMessage('Focusor: Git is not available.');
 			return;
 		}
 		// The tab would otherwise look the same as the file on disk / Không ghi thêm thì tab trông giống hệt file trên ổ đĩa
-		const side = deleted || head.kind === 'commit' ? (deleted ? base : newer).slice(0, 7) : 'Staged';
-		await vscode.commands.executeCommand('vscode.open', uri, { preview: false }, `${path.basename(file.path)} (${side})`);
+		await vscode.commands.executeCommand('vscode.open', uri, { preview: false }, `${path.basename(name)} (${ref.slice(0, 7) || 'Staged'})`);
 	}
 }
 
@@ -579,10 +587,7 @@ function dropRun({ cancellation, next }: Section): void {
 }
 
 function isSameTarget(a: Target, b: Target): boolean {
-	if (a.kind === 'all' || a.kind === 'staged') {
-		return a.kind === b.kind;
-	}
-	return a.kind === b.kind && a.base === b.base && a.head === b.head;
+	return a.base === b.base && a.head === b.head;
 }
 
 /** The file a message is about, if it is in the list of that run. / File mà tin nhắn nói tới, nếu có trong danh sách của lần chạy đó. */
@@ -590,7 +595,21 @@ function listedFile(section: Section | undefined, run?: number, index?: number):
 	return section?.run === run && Number.isInteger(index) ? section?.files?.[index!] : undefined;
 }
 
-function pageCount(file: CompareFile, { added, deleted, binary, tooLarge = false }: LineCount): PageCount {
+/** Names as the page shows them, from base to compare. / Tên như trang hiển thị, từ base sang compare. */
+function pagePaths({ path: name, oldPath, source }: CompareFile): Pick<PageFile, 'path' | 'oldPath'> {
+	return source.reversed && oldPath !== undefined ? { path: oldPath, oldPath: name } : { path: name, oldPath };
+}
+
+function pageStatus({ status, source }: CompareFile): PageFile['status'] {
+	if (!source.reversed) {
+		return status;
+	}
+	// An untracked file is only in the working tree, which is the base here / File untracked chỉ có ở working tree, mà ở đây đó là base
+	return status === 'A' || status === 'U' ? 'D' : status === 'D' ? 'A' : status;
+}
+
+function pageCount(file: CompareFile, { binary, tooLarge = false, ...count }: LineCount): PageCount {
+	const [added, deleted] = file.source.reversed ? [count.deleted, count.added] : [count.added, count.deleted];
 	const lines = added + deleted;
 	// Without changed lines the patch is short however big the file is / Không có dòng thay đổi thì patch luôn ngắn, dù file lớn đến đâu
 	const large = !binary && (tooLarge || lines > LARGE_DIFF_LINES || (lines > 0 && (file.bytes ?? 0) > LARGE_PATCH_BYTES));

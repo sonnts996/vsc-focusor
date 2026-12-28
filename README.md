@@ -9,7 +9,7 @@ Read the diffs of many files and repositories on one read-only page, instead of 
 ![Compare page showing the changed files and side-by-side diffs of two repositories](docs/images/compare-page.png)
 
 - **Many repositories, one page:** Every changed file of every repository, with a file tree to jump between them.
-- **Four things to compare:** All changes, staged changes, two branches or two commits, chosen separately for each repository.
+- **Compare any two sides:** The working tree, staged changes, `HEAD`, branches, tags and commits, in any combination, chosen separately for each repository.
 - **Find in diffs:** Search the text of every diff on the page, including collapsed files.
 - **Made for large changes:** Diffs load as you scroll, and files and folders collapse.
 
@@ -24,19 +24,32 @@ Opening a comparison that already has a tab, with the same repositories and choi
 
 ### Choose What to Compare
 
-Each repository has its own section and its own choice:
+Each repository has its own section, with one box for **Base** and one for **Compare**. Each box takes any of these:
 
-| Choice | Shows |
+| Side | Is |
 |---|---|
-| All changes | Files on disk compared with `HEAD`, including untracked files unless `git.untrackedChanges` is `hidden` |
-| Staged | Staged changes compared with `HEAD` |
-| Two branches | What changed in **Compare** since it split from **Base**, like a pull request from Compare into Base. Compare can also be the working tree |
-| Two commits | What **Compare** changed since it split from **Base**. Choose from the newest 1,000 commits, or paste the hash of any other one |
+| HEAD | The current commit. It follows the branch you check out |
+| Working tree | The files on disk, including untracked files unless `git.untrackedChanges` is `hidden` |
+| Staged | The changes in the index |
+| Branch, remote branch, tag | The commit it points to |
+| Commit | One of the newest 1,000 commits, or any other one when you paste its hash |
+
+Type in a box to search all of them at once. **All changes**, **Staged** and **Unstaged** fill in both boxes for the most common choices:
+
+| Quick choice | Base | Compare |
+|---|---|---|
+| All changes | HEAD | Working tree |
+| Staged | HEAD | Staged |
+| Unstaged | Staged | Working tree |
+
+What the section shows depends on Base:
+- **Base is HEAD, a branch, a tag or a commit:** what Compare changed since it split from Base, like a pull request from Compare into Base. For Working tree and Staged, that is where the current branch split from Base.
+- **Base is Working tree or Staged:** every difference between the two sides, compared directly. With Working tree as Base, untracked files are shown as deleted, because the other side does not have them.
 
 ### Use the Page
 
 - The buttons are icons; hover over one to see what it does.
-- The title of a section shows the direction, such as `base: main ← compare: feature/login`. **Swap base and compare** turns it around, in the title or in the form. It is off while Compare is the working tree.
+- The title of a section shows the direction, such as `base: main ← compare: feature/login`. It says `direct` when the two sides are compared directly. **Swap base and compare** turns any comparison around, in the title or in the form. The result is not always the exact reverse, because Base decides how the sides are compared.
 - **Edit** changes the choice of a section, and **Add Repository** adds another repository to the page.
 - **Open in New Tab** opens one repository of the page in its own Compare tab, with the same choice.
 - When there are no changes, the section lists what was compared, with the commit of each side and where they split, and what you can try: swapping the sides, choosing the upstream of a Compare branch that is behind it, or fetching, with the time of the last fetch. Swapping and the upstream are suggested only when they would show files. It only reads the repository on your machine; you run the suggested commands yourself.
