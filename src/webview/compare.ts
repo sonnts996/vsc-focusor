@@ -1,5 +1,5 @@
-import type { DiffRow, FileMenuContext, Hunk, MessageFromPage, MessageToPage, PageCommand, PageCount, PageFile, PagePatch, PageRepo, PageSection, PageSettings, Target, ViewMode } from '../compare/protocol';
-import { CompareForm } from './compareForm.js';
+import type { DiffRow, EmptyInfo, FileMenuContext, Hunk, MessageFromPage, MessageToPage, PageCommand, PageCount, PageFile, PagePatch, PageRepo, PageSection, PageSettings, Target, ViewMode } from '../compare/protocol';
+import { CANNOT_SWAP, CompareForm, SWAP_LABEL } from './compareForm.js';
 import { DiffView, Layout, readingOrder } from './diffTable.js';
 import { element, iconButton, setIcon } from './dom.js';
 import { fileTree, statusBadge } from './fileTree.js';
@@ -46,6 +46,8 @@ interface RepoView {
 	box: HTMLElement;
 	name: HTMLElement;
 	summary: HTMLElement;
+	/** Swaps base and compare. / Đảo base và compare. */
+	swap: HTMLButtonElement;
 	edit: HTMLButtonElement;
 	fetch: HTMLButtonElement;
 	/** Opens this repo in its own tab. / Mở repo này sang tab riêng. */
@@ -198,9 +200,9 @@ viewButton.addEventListener('click', () => vscode.postMessage({ type: 'setViewMo
 const filesButton = iconButton('collapseFiles', 'Collapse all files');
 filesButton.classList.add('files');
 filesButton.addEventListener('click', () => setAllCollapsed(hasOpenFile()));
-const addButton = element('button', 'button secondary', 'Add Repository');
+const addButton = iconButton('add', 'Add Repository');
 addButton.addEventListener('click', () => openAddForm());
-const refreshButton = element('button', 'button secondary', 'Refresh');
+const refreshButton = iconButton('refresh', 'Refresh');
 refreshButton.addEventListener('click', () => {
 	refreshing = true;
 	updateRefreshButton();
@@ -305,10 +307,11 @@ function addSection(section: PageSection): void {
 	const box = element('section', 'repo');
 	const bar = element('div', 'bar');
 	const name = element('h2');
-	const edit = element('button', 'button secondary', 'Edit');
+	const swap = iconButton('swap', SWAP_LABEL);
+	swap.addEventListener('click', () => swapSides(index));
+	const edit = iconButton('edit', 'Edit what to compare');
 	edit.addEventListener('click', () => openEditForm(repos[index]));
-	const fetch = element('button', 'button secondary');
-	fetch.title = 'Fetch all remotes of this repository, then read it again';
+	const fetch = iconButton('fetch', '');
 	fetch.addEventListener('click', () => {
 		const { path } = repos[index].section.repo;
 		fetching.add(path);
@@ -316,10 +319,11 @@ function addSection(section: PageSection): void {
 		vscode.postMessage({ type: 'fetch', path });
 		scroller.focus({ preventScroll: true });
 	});
-	const open = element('button', 'button secondary', 'Open in New Tab');
-	open.title = 'Open this repository in its own Compare tab, with the same choice';
+	const open = iconButton('openTab', 'Open in New Tab: only this repository, with the same choice');
 	open.addEventListener('click', () => vscode.postMessage({ type: 'openRepo', repo: index, run: repos[index].section.run }));
-	bar.append(name, edit, fetch, open);
+	const actions = element('div', 'actions');
+	actions.append(swap, edit, fetch, open);
+	bar.append(name, actions);
 	const content = element('div');
 	box.append(bar, content);
 	scroller.append(box);
@@ -328,7 +332,7 @@ function addSection(section: PageSection): void {
 	const branch = element('details');
 	branch.open = true;
 	tree.append(branch);
-	repos.push({ section, box, name, summary: element('span', 'summary'), edit, fetch, open, content, tree: branch, files: [], listing: true });
+	repos.push({ section, box, name, summary: element('span', 'summary'), swap, edit, fetch, open, content, tree: branch, files: [], listing: true });
 	for (const view of repos) {
 		// With one repo it would only open this same tab / Chỉ có một repo thì sẽ mở ra chính tab này
 		view.open.hidden = repos.length === 1;
@@ -338,27 +342,27 @@ function addSection(section: PageSection): void {
 
 /** Show the choice of a section and wait for its files. / Hiện lựa chọn của một section và chờ danh sách file. */
 function resetSection(view: RepoView): void {
-	const { section: { repo, target }, name, summary, content, tree: branch } = view;
-	summary.textContent = targetName(target);
+	const { section: { repo }, name, summary, content, tree: branch } = view;
+	setSummary(view);
 	name.replaceChildren(repo.name, summary);
-	name.title = repo.path;
 	const label = element('summary', 'row root', repo.name);
 	label.title = repo.path;
 	branch.replaceChildren(label);
 	content.replaceChildren(element('p', 'note', 'Loading…'));
 	view.listing = true;
+	updateSwapButton(view);
 	updateFetchButton(view);
 	searchChanged();
 }
 
 function updateFetchButton({ section, fetch }: RepoView): void {
 	fetch.disabled = fetching.has(section.repo.path);
-	fetch.textContent = fetch.disabled ? 'Fetching…' : 'Fetch';
+	setIcon(fetch, fetch.disabled ? 'loading' : 'fetch', fetch.disabled ? 'Fetching…' : 'Fetch all remotes of this repository, then read it again');
 }
 
 function updateRefreshButton(): void {
 	refreshButton.disabled = refreshing || repos.length === 0;
-	refreshButton.textContent = refreshing ? 'Refreshing…' : 'Refresh';
+	setIcon(refreshButton, refreshing ? 'loading' : 'refresh', refreshing ? 'Refreshing…' : 'Refresh every section');
 }
 
 /** A disabled button ignores its command too. / Nút đang mờ thì lệnh của nó cũng không có tác dụng. */
@@ -457,7 +461,7 @@ function forgetFiles(repo: RepoView): void {
  * Same choice, read again. The file on screen stays where it is, and its old diff stays until the new one comes.
  * Cùng lựa chọn, đọc lại. File đang xem đứng yên, diff cũ của nó còn đó tới khi có diff mới.
  */
-function refreshSection(index: number, section: PageSection, files: PageFile[] | undefined, headInBase = false, error = ''): void {
+function refreshSection(index: number, section: PageSection, files: PageFile[] | undefined, empty?: EmptyInfo, error = ''): void {
 	const repo = repos[index];
 	const { content, tree: branch } = repo;
 	const place = currentPlace();
@@ -477,7 +481,7 @@ function refreshSection(index: number, section: PageSection, files: PageFile[] |
 	repo.section = section;
 	resetSection(repo);
 	if (files) {
-		showFiles(index, files, headInBase);
+		showFiles(index, files, empty);
 	} else {
 		showError(index, error);
 	}
@@ -586,6 +590,7 @@ function openEditForm(view: RepoView): void {
 		},
 	});
 	view.edit.hidden = true;
+	updateSwapButton(view);
 	view.box.classList.add('choosing');
 	// The old diffs stay below until Compare is pressed / Diff cũ vẫn nằm bên dưới cho tới khi bấm Compare
 	view.box.insertBefore(view.form.root, view.content);
@@ -598,6 +603,7 @@ function closeEditForm(view: RepoView): void {
 	view.form?.root.remove();
 	view.form = undefined;
 	view.edit.hidden = false;
+	updateSwapButton(view);
 	view.box.classList.remove('choosing');
 }
 
@@ -640,7 +646,7 @@ function updateForms(): void {
 	adding?.form.setRepos(free);
 	updateRefreshButton();
 	addButton.disabled = adding !== undefined || free.length === 0;
-	addButton.title = free.length === 0 && !adding ? 'Every open repository is already on this page.' : '';
+	addButton.title = free.length === 0 && !adding ? 'Add Repository: every open repository is already on this page' : 'Add Repository';
 }
 
 function needBranches(path: string): void {
@@ -651,15 +657,37 @@ function needCommits(path: string, hash?: string): void {
 	vscode.postMessage({ type: 'listCommits', path, hash });
 }
 
+/** Short names of both sides. / Tên ngắn của hai vế. */
+function sideNames({ kind, base, head }: Extract<Target, { base: string }>): { base: string; head: string } {
+	const short = (ref: string) => kind === 'commits' ? ref.slice(0, 7) : ref.replace(/^refs\/(heads|remotes)\//, '');
+	return { base: short(base), head: head === null ? 'Working tree' : short(head) };
+}
+
 function targetName(target: Target): string {
 	if (target.kind === 'all' || target.kind === 'staged') {
 		return target.kind === 'all' ? 'All changes' : 'Staged';
 	}
-	if (target.kind === 'commits') {
-		return `${target.base.slice(0, 7)} ↔ ${target.head.slice(0, 7)}`;
-	}
-	const [base, head] = [target.base, target.head].map((ref) => ref?.replace(/^refs\/(heads|remotes)\//, '') ?? 'Working tree');
-	return `${base} ↔ ${head}`;
+	// Written like a pull request, so the direction is clear / Viết như pull request để thấy rõ chiều so
+	const { base, head } = sideNames(target);
+	return `base: ${base} ← compare: ${head}`;
+}
+
+/** The tooltip repeats the choice, which is cut off when the page is narrow. / Tooltip nhắc lại lựa chọn, vì trang hẹp thì phần đó bị cắt. */
+function setSummary({ section: { repo, target }, name, summary }: RepoView, fileCount?: number): void {
+	const count = fileCount === undefined ? '' : ` · ${fileCount} file${fileCount === 1 ? '' : 's'}`;
+	summary.textContent = targetName(target) + count;
+	name.title = `${repo.path}\n${summary.textContent}`;
+}
+
+function swapSides(repo: number): void {
+	vscode.postMessage({ type: 'swap', repo, run: repos[repo].section.run });
+}
+
+function updateSwapButton({ section: { target }, swap, form }: RepoView): void {
+	// The form has its own button / Form có nút riêng
+	swap.hidden = target.kind === 'all' || target.kind === 'staged' || form !== undefined;
+	swap.disabled = !swap.hidden && 'head' in target && target.head === null;
+	swap.title = swap.disabled ? CANNOT_SWAP : SWAP_LABEL;
 }
 
 /** Returns a function that scrolls back to where the page is now. / Trả về hàm cuộn lại đúng chỗ trang đang đứng. */
@@ -675,12 +703,12 @@ function rememberPlace(): () => void {
 	};
 }
 
-function showFiles(repo: number, files: PageFile[], headInBase = false): void {
-	const { section, summary, content, tree: branch } = repos[repo];
+function showFiles(repo: number, files: PageFile[], empty?: EmptyInfo): void {
+	const { section, content, tree: branch } = repos[repo];
 	repos[repo].listing = false;
-	summary.textContent = `${targetName(section.target)} · ${files.length} file${files.length === 1 ? '' : 's'}`;
+	setSummary(repos[repo], files.length);
 	if (files.length === 0) {
-		content.replaceChildren(...emptyContent(repo, headInBase));
+		content.replaceChildren(...emptyContent(repo, empty));
 		return;
 	}
 	const { nodes, rows, order } = fileTree(files, viewMode);
@@ -712,24 +740,97 @@ function showFiles(repo: number, files: PageFile[], headInBase = false): void {
 	updateFilesButton();
 }
 
-/** Why a section has no files. / Vì sao một section không có file nào. */
-function emptyContent(repo: number, headInBase: boolean): HTMLElement[] {
-	const { repo: { path }, target } = repos[repo].section;
-	if (target.kind !== 'commits') {
-		return [element('p', 'note', 'No changes.')];
+/** Says what was compared, why there are no files, and what the user can try. / Nói rõ đã so gì, vì sao không có file nào, và người dùng có thể thử gì. */
+function emptyContent(repo: number, info: EmptyInfo = {}): HTMLElement[] {
+	const { target } = repos[repo].section;
+	const shortHash = (hash?: string) => hash?.slice(0, 7) ?? 'no commit';
+	if (target.kind === 'all' || target.kind === 'staged') {
+		const isStaged = target.kind === 'staged';
+		return [
+			element('p', 'note', 'No changes.'),
+			factList([['Base', info.base ? `HEAD, commit ${shortHash(info.base)}` : 'no commit yet'], ['Compare', isStaged ? 'staged changes' : 'files on disk']]),
+			...hintList(leftOutHints(info)),
+		];
 	}
-	const { base, head } = target;
-	if (base === head) {
-		return [element('p', 'note', 'A and B are the same commit.')];
+	const { base, head } = sideNames(target);
+	const isWorkingTree = target.head === null;
+	const isSame = target.base === target.head || (info.base !== undefined && info.base === info.head);
+	const isContained = info.head !== undefined && info.split === info.head;
+	const hints = leftOutHints(info);
+	let reason = 'No changes.';
+	if (isWorkingTree) {
+		reason = isContained
+			? `No changes. The current commit is already part of ${base}, and there are no uncommitted changes${info.leftOut ? ' in tracked files' : ''}.`
+			: `No changes. The ${info.leftOut ? 'tracked files' : 'files'} on disk are the same as when the current branch split from ${base}.`;
+	} else if (isSame) {
+		reason = 'No changes. Base and compare are the same commit.';
+	} else if (isContained) {
+		reason = `No changes. ${head} is already part of ${base}, so it has nothing to add.`;
+	} else if (info.split) {
+		reason = `No changes. ${head} has commits of its own, but its files are the same as when it split from ${base}.`;
 	}
-	if (!headInBase) {
-		return [element('p', 'note', 'No changes.')];
+	if (info.swapHelps) {
+		const swap = element('button', 'button secondary', SWAP_LABEL);
+		swap.addEventListener('click', () => swapSides(repo));
+		hints.push([`To see what ${base} changed instead, swap the two sides. `, swap]);
 	}
-	const swap = element('button', 'button secondary', 'Swap A and B');
-	swap.addEventListener('click', () => vscode.postMessage({ type: 'compare', repo, path, target: { kind: 'commits', base: head, head: base } }));
-	const box = element('p', 'note');
-	box.append(swap);
-	return [element('p', 'note', `B (${head.slice(0, 7)}) is already part of A (${base.slice(0, 7)}), so there is nothing to show.`), box];
+	if (info.newer) {
+		const { name, behind, update, folder } = info.newer;
+		const text = `${head} is ${behind} commit${behind === 1 ? '' : 's'} behind ${name}. Choose ${name} as Compare`;
+		hints.push(update ? [`${text}, or run `, code(update), ...(folder ? [' in ', code(folder)] : []), ' and press Refresh.'] : [`${text}.`]);
+	}
+	if (info.fetch) {
+		const { upstream, lastTime } = info.fetch;
+		const time = lastTime === undefined ? 'It is not known when this repository was last fetched.' : `This repository was last fetched on ${new Date(lastTime).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.`;
+		// Fetching does not move a local branch, it only shows that the branch is behind / Fetch không làm nhánh local tiến lên, chỉ cho thấy nhánh đang chậm hơn
+		const why = upstream ? `To check whether ${upstream} has newer commits than ${head}, run ` : `To get newer commits of ${head}, if there are any, run `;
+		hints.push([`${time} ${why}`, code('git fetch --all'), ' and press Refresh.']);
+	}
+	const side = (name: string, hash?: string) => target.kind === 'commits' ? name : `${name}, commit ${shortHash(hash)}`;
+	const facts: [string, string][] = [
+		['Base', side(base, info.base)],
+		['Compare', isWorkingTree ? `files on disk, on top of commit ${shortHash(info.head)}` : side(head, info.head)],
+	];
+	if (info.split) {
+		facts.push(['Split at', `commit ${shortHash(info.split)}`]);
+	}
+	return [element('p', 'note', reason), factList(facts), ...hintList(hints)];
+}
+
+/** Changes that exist but are not part of this compare. / Những thay đổi có thật nhưng không thuộc kiểu so này. */
+function leftOutHints({ leftOut }: EmptyInfo): (string | Node)[][] {
+	switch (leftOut) {
+		case 'unstaged':
+			return [['There are changes that are not staged. Choose All changes to see them.']];
+		case 'untracked':
+			return [['There are untracked files, hidden by the setting ', code('git.untrackedChanges'), '. Change it and press Refresh to see them.']];
+		default:
+			return [];
+	}
+}
+
+function code(text: string): HTMLElement {
+	return element('code', '', text);
+}
+
+function factList(facts: [string, string][]): HTMLElement {
+	const list = element('dl', 'note facts');
+	list.append(...facts.flatMap(([name, value]) => [element('dt', '', name), element('dd', '', value)]));
+	return list;
+}
+
+/** Only text to follow by hand; the page runs none of it. / Chỉ là chữ để người dùng tự làm theo; trang không chạy gì trong đó. */
+function hintList(hints: (string | Node)[][]): HTMLElement[] {
+	if (hints.length === 0) {
+		return [];
+	}
+	const list = element('ul', 'note hints');
+	list.append(...hints.map((parts) => {
+		const item = element('li');
+		item.append(...parts);
+		return item;
+	}));
+	return [element('p', 'note', 'Things to try:'), list];
 }
 
 /** Copies a path that starts with the folder name of its repo. / Copy đường dẫn bắt đầu bằng tên thư mục của repo. */
@@ -1514,7 +1615,7 @@ window.addEventListener('message', ({ data }: MessageEvent<MessageToPage>) => {
 			showSection(data.repo, data.section);
 			break;
 		case 'refreshed':
-			refreshSection(data.repo, data.section, data.files, data.headInBase, data.error);
+			refreshSection(data.repo, data.section, data.files, data.empty, data.error);
 			break;
 		case 'command':
 			runCommand(data.command);
@@ -1528,7 +1629,7 @@ window.addEventListener('message', ({ data }: MessageEvent<MessageToPage>) => {
 			repos.forEach(updateFetchButton);
 			break;
 		case 'files':
-			showFiles(data.repo, data.files, data.headInBase);
+			showFiles(data.repo, data.files, data.empty);
 			queueSearch();
 			break;
 		case 'counts':

@@ -27,6 +27,13 @@ const ICONS = {
 	up: 'M8 13V3 M4 7l4-4 4 4',
 	down: 'M8 3v10 M4 9l4 4 4-4',
 	close: 'M4 4l8 8 M12 4l-8 8',
+	add: 'M8 3v10 M3 8h10',
+	edit: 'M3 13l.7-2.8 7.3-7.3 2.1 2.1-7.3 7.3z M9.5 4.4l2.1 2.1',
+	fetch: 'M8 2v6.5 M5 5.5l3 3 3-3 M8 10.5a1.7 1.7 0 1 0 0 3.4a1.7 1.7 0 1 0 0-3.4z M2.5 12.2h3.8 M9.7 12.2h3.8',
+	loading: 'M8 2.5a5.5 5.5 0 1 1-5.5 5.5',
+	openTab: 'M9.5 2.5h4v4 M13.5 2.5l-6 6 M7 3.5H2.5v10h10V9',
+	refresh: 'M13 8A5 5 0 1 1 11.5 4.5 M12 1.8V5H8.8',
+	swap: 'M2.5 5h10 M9.5 2l3 3-3 3 M13.5 11h-10 M6.5 8l-3 3 3 3',
 };
 
 /** Drawn here because the page's security policy allows no image or icon font. / Tự vẽ vì chính sách bảo mật của trang không cho dùng ảnh hay font icon. */
@@ -52,4 +59,5 @@ export function setIcon(button: HTMLButtonElement, name: keyof typeof ICONS, lab
 	button.title = label;
 	button.setAttribute('aria-label', label);
 	button.replaceChildren(icon(name));
+	button.classList.toggle('busy', name === 'loading');
 }

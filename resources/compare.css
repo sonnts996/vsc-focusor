@@ -45,6 +45,8 @@ button.row { display: flex; gap: 6px; }
 
 .bar > h2 { flex: 1; min-width: 0; margin: 0; font-size: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+.actions { flex: none; display: flex; gap: 4px; }
+
 [hidden] { display: none !important; }
 .button {
 	flex: none; box-sizing: border-box; height: 22px; padding: 0 10px;
@@ -81,6 +83,8 @@ button.row { display: flex; gap: 6px; }
 .kinds input:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
 .sides { display: flex; flex-wrap: wrap; gap: 12px; }
 .sides > .picker { flex: 1 1 220px; }
+/* In line with the text boxes, below their labels / Ngang hàng với ô nhập, dưới nhãn */
+.sides > .icon { align-self: flex-end; margin-bottom: 2px; }
 .sides > .note { flex: 1 0 100%; }
 .sides > .error:empty { display: none; }
 .buttons { display: flex; gap: 8px; }
@@ -131,6 +135,10 @@ button.row { display: flex; gap: 6px; }
 .icon:hover:enabled { background: var(--vscode-toolbar-hoverBackground); outline: 1px dashed var(--vscode-contrastActiveBorder, transparent); outline-offset: -1px; }
 .icon:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .icon > svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.2; }
+/* Turns while the work goes on / Xoay trong lúc đang chạy */
+.icon.busy > svg { animation: turn 1s linear infinite; }
+@keyframes turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .icon.busy > svg { animation: none; } }
 /* Points right while the file is collapsed / Chỉ sang phải khi file đang thu gọn */
 .icon[aria-expanded="false"] > svg { transform: rotate(-90deg); }
 .path { min-width: 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
@@ -145,6 +153,11 @@ button.row { display: flex; gap: 6px; }
 .deleted { color: var(--vscode-gitDecoration-deletedResourceForeground); }
 
 .note { margin: 0; padding: 6px 12px; color: var(--vscode-descriptionForeground); }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; }
+.facts > dd { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--vscode-foreground); }
+.hints { padding-left: 28px; }
+.hints > li { margin-bottom: 6px; overflow-wrap: anywhere; }
+.hints code { padding: 1px 4px; border-radius: 3px; font-family: var(--vscode-editor-font-family); color: var(--vscode-textPreformat-foreground, inherit); background: var(--vscode-textPreformat-background, transparent); }
 .note.error { color: var(--vscode-errorForeground); white-space: pre-wrap; }
 
 .part { content-visibility: auto; }

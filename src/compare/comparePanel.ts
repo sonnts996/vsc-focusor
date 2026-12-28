@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { CompareCancelledError, CompareFile, GitDiff, LineCount, MISSING } from './gitDiff';
-import type { FileMenuContext, MessageFromPage, MessageToPage, PageCommand, PageCommit, PageCount, PageFile, PageRepo, PageSection, PageSettings, Target, ViewMode } from './protocol';
+import type { EmptyInfo, FileMenuContext, MessageFromPage, MessageToPage, PageCommand, PageCommit, PageCount, PageFile, PageRepo, PageSection, PageSettings, Target, ViewMode } from './protocol';
 
 export interface CompareRepo extends PageRepo {
 	includeUntracked: boolean;
@@ -50,7 +50,7 @@ interface Section {
 	files?: CompareFile[];
 	pageFiles?: PageFile[];
 	/** See the `files` message. / Xem tin nhắn `files`. */
-	headInBase?: boolean;
+	empty?: EmptyInfo;
 	counts?: (PageCount | null)[];
 	error?: string;
 	/** A newer run still reading its list; this one stays in use until then. / Lần chạy mới hơn đang đọc danh sách; tới lúc đó vẫn dùng lần chạy này. */
@@ -200,6 +200,9 @@ export class ComparePanel {
 			case 'compare':
 				this.compare(message.repo, message.path, message.target);
 				break;
+			case 'swap':
+				this.swap(message.repo, message.run);
+				break;
 			case 'refresh':
 				void this.refresh();
 				break;
@@ -296,13 +299,10 @@ export class ComparePanel {
 		return this.sections.flatMap(({ repo, target }) => repo.path === repoPath && target.kind === 'commits' ? [target.base, target.head] : []);
 	}
 
-	/** Only accept what this page was offered or already shows. / Chỉ nhận những gì đã gửi cho trang chọn hoặc trang đang hiện. */
+	/** Only accept what this page was offered. / Chỉ nhận những gì đã gửi cho trang chọn. */
 	private compare(index = this.sections.length, repoPath: string, target: Target): void {
 		const offer = this.offered.get(repoPath);
-		// Commits on the page can be swapped even when no list was sent, as in a new tab or after the repo was closed and opened again
-		// Commit đang có trong trang thì đảo được dù chưa gửi danh sách nào, như ở tab mới hoặc sau khi repo đóng rồi mở lại
-		const used = this.usedCommits(repoPath);
-		const hasCommit = (hash: string) => used.includes(hash) || offer?.commits?.some((commit) => commit.hash === hash);
+		const hasCommit = (hash: string) => offer?.commits?.some((commit) => commit.hash === hash);
 		const allowed = target?.kind === 'all' || target?.kind === 'staged'
 			|| (target?.kind === 'refs' && offer?.refs.has(target.base) && (target.head === null || offer.refs.has(target.head)))
 			|| (target?.kind === 'commits' && hasCommit(target.base) && hasCommit(target.head));
@@ -312,6 +312,20 @@ export class ComparePanel {
 			return;
 		}
 		this.startSection(index, offer.repo, target);
+	}
+
+	/**
+	 * Uses the choice kept here, so it also works in a tab that never asked for the branches or commits.
+	 * Dùng lựa chọn đang giữ ở đây, nên chạy được cả ở tab chưa từng hỏi danh sách nhánh hay commit.
+	 */
+	private swap(index: number, run: number): void {
+		// The section may have been compared again after the click / Section có thể đã được so lại sau khi bấm
+		const section = this.sections.find((item, i) => i === index && item.run === run);
+		if (!section || section.target.kind === 'all' || section.target.kind === 'staged' || section.target.head === null) {
+			return;
+		}
+		const { kind, base, head } = section.target;
+		this.startSection(index, this.currentRepo(section), { kind, base: head, head: base });
 	}
 
 	private startSection(index: number, repo: CompareRepo, target: Target): void {
@@ -363,7 +377,7 @@ export class ComparePanel {
 		dropRun(section);
 		const index = this.sections.indexOf(section);
 		this.sections[index] = next;
-		this.post({ type: 'refreshed', repo: index, section: pageSection(next), files: next.pageFiles, headInBase: next.headInBase, error: next.error });
+		this.post({ type: 'refreshed', repo: index, section: pageSection(next), files: next.pageFiles, empty: next.empty, error: next.error });
 		void this.readCounts(next);
 	}
 
@@ -427,11 +441,11 @@ export class ComparePanel {
 	}
 
 	private sendList(section: Section): void {
-		const { pageFiles: files, headInBase, error } = section;
+		const { pageFiles: files, empty, error } = section;
 		if (error !== undefined) {
 			this.postFor(section, (repo) => ({ type: 'repoError', repo, message: error }));
 		} else if (files) {
-			this.postFor(section, (repo) => ({ type: 'files', repo, files, headInBase }));
+			this.postFor(section, (repo) => ({ type: 'files', repo, files, empty }));
 		}
 	}
 
@@ -456,8 +470,7 @@ export class ComparePanel {
 		try {
 			const files = await this.host.gitDiff.listFiles(repoPath, section.target, token, includeUntracked);
 			if (files.length === 0) {
-				// The list is always empty in that case, so other lists need no extra command / Khi đó danh sách luôn rỗng, nên danh sách có file thì không cần chạy thêm lệnh
-				section.headInBase = await this.host.gitDiff.isHeadInBase(repoPath, section.target, token);
+				section.empty = await this.host.gitDiff.describeEmpty(repoPath, section.target, includeUntracked, token);
 			}
 			section.pageFiles = await Promise.all(files.map(async (file) => ({
 				path: file.path,

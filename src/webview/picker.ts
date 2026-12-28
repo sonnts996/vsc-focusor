@@ -92,6 +92,12 @@ export class Picker {
 		}
 	}
 
+	/** Choose an item of the current list, or nothing. Does not call `onChange`. / Chọn một mục trong danh sách hiện có, hoặc bỏ chọn. Không gọi `onChange`. */
+	select(value: string | undefined): void {
+		this.chosen = this.items.find((item) => item.value === value);
+		this.close();
+	}
+
 	focus(): void {
 		this.input.focus({ preventScroll: true });
 	}

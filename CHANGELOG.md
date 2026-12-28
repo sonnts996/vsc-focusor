@@ -2,6 +2,16 @@
 
 All notable changes to the "focusor" extension will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Compare**: A button on each section, and in the form, that swaps the two sides. It works for branches and commits.
+- **Compare**: A section without changes now says what was compared, with the commit of each side and where they split, and suggests what to try: swap the sides, use the upstream when the Compare branch is behind it, or fetch, with the time of the last fetch. It suggests the first two only when they would show files, and points out hidden untracked files and changes that are not staged. Focusor does not run these commands for you.
+
+### Changed
+- **Compare**: The two sides are now called Base and Compare instead of A and B, and sections show the direction as `base: main ← compare: feature`, like a pull request.
+- **Compare**: Add Repository, Refresh, Edit, Fetch and Open in New Tab are now icons with tooltips.
+
 ## [0.2.0] - 2026-12-28
 
 ### Added

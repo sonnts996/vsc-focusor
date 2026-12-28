@@ -1,5 +1,5 @@
 import type { PageBranch, PageCommit, PageRepo, Target } from '../compare/protocol';
-import { element } from './dom.js';
+import { element, iconButton } from './dom.js';
 import { Picker, PickerItem, PickerLookup } from './picker.js';
 
 export interface FormOptions {
@@ -14,11 +14,12 @@ export interface FormOptions {
 	onCancel?(): void;
 }
 
-/** The boxes for A and B of one kind. Each kind has its own, so switching keeps what was chosen. / Hai ô A và B của một kiểu so. Mỗi kiểu có ô riêng nên đổi qua lại không mất lựa chọn. */
+/** The boxes for base and compare of one kind. Each kind has its own, so switching keeps what was chosen. / Hai ô base và compare của một kiểu so. Mỗi kiểu có ô riêng nên đổi qua lại không mất lựa chọn. */
 interface Sides {
 	root: HTMLElement;
 	base: Picker;
 	head: Picker;
+	swap: HTMLButtonElement;
 	error: HTMLElement;
 	/** Asks for the list of a repo. / Hỏi danh sách của một repo. */
 	ask(path: string): void;
@@ -36,6 +37,9 @@ const KINDS: [Target['kind'], string][] = [
 const WORKING_TREE: PickerItem = { value: 'working-tree', label: 'Working tree', detail: 'files on disk' };
 // What the extension accepts as a full or short hash / Chuỗi mà extension nhận là mã đầy đủ hoặc mã ngắn
 const HASH = /^[0-9a-f]{7,64}$/i;
+export const SWAP_LABEL = 'Swap base and compare';
+/** Why the swap button is off. / Vì sao nút đảo bị tắt. */
+export const CANNOT_SWAP = 'Cannot swap: the working tree can only be compared, not used as the base';
 let nextId = 1;
 
 /** Chooses one repo and what to compare in it. / Chọn một repo và cách so trong repo đó. */
@@ -63,8 +67,8 @@ export class CompareForm {
 			this.kinds.push(radio);
 		}
 		this.sides = {
-			refs: this.createSides('Shows what changed in B since it split from A.', (path) => options.needBranches(path)),
-			commits: this.createSides('Shows what B changed since it split from A.', (path) => options.needCommits(path), {
+			refs: this.createSides('Like a pull request from Compare into Base: shows what changed in Compare since it split from Base.', (path) => options.needBranches(path)),
+			commits: this.createSides('Like a pull request from Compare into Base: shows what Compare changed since it split from Base.', (path) => options.needCommits(path), {
 				test: HASH,
 				ask: (query) => {
 					// The commit may be older than the list / Commit đó có thể cũ hơn danh sách
@@ -145,10 +149,19 @@ export class CompareForm {
 
 	private createSides(note: string, ask: Sides['ask'], lookup?: PickerLookup): Sides {
 		const root = element('div', 'sides');
-		const [base, head] = ['A (base)', 'B (compared)'].map((label) => new Picker(label, () => this.update(), lookup));
+		const [base, head] = ['Base', 'Compare'].map((label) => new Picker(label, () => this.update(), lookup));
 		const error = element('p', 'note error');
-		root.append(base.root, head.root, element('p', 'note', note), error);
-		return { root, base, head, error, ask };
+		const swap = iconButton('swap', SWAP_LABEL);
+		// Any other type would submit the form / Kiểu khác sẽ gửi form
+		swap.type = 'button';
+		swap.addEventListener('click', () => {
+			const { value } = base;
+			base.select(head.value);
+			head.select(value);
+			this.update();
+		});
+		root.append(base.root, swap, head.root, element('p', 'note', note), error);
+		return { root, base, head, swap, error, ask };
 	}
 
 	private setSides(kind: 'refs' | 'commits', path: string, items: PickerItem[], placeholder: string, error = ''): void {
@@ -181,6 +194,9 @@ export class CompareForm {
 	private update(): void {
 		const { value: path } = this.repo;
 		for (const [kind, sides] of Object.entries(this.sides)) {
+			const hasWorkingTree = sides.head.value === WORKING_TREE.value;
+			sides.swap.disabled = hasWorkingTree || (!sides.base.value && !sides.head.value);
+			sides.swap.title = hasWorkingTree ? CANNOT_SWAP : SWAP_LABEL;
 			const isChosen = kind === this.kind;
 			sides.root.hidden = !isChosen;
 			if (isChosen && sides.listOf !== path) {

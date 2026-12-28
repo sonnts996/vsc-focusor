@@ -34,6 +34,39 @@ export type Target =
 	/** Full commit hashes. / Mã commit đầy đủ. */
 	| { kind: 'commits'; base: string; head: string };
 
+/** The upstream of the compare branch has commits it does not have, and comparing with them would show files. / Upstream của nhánh compare có commit nhánh chưa có, và so với chúng sẽ có file. */
+export interface NewerUpstream {
+	name: string;
+	/** Number of commits the branch is behind. / Số commit nhánh đang chậm hơn. */
+	behind: number;
+	/** Command that brings the branch up to date; missing when there is no safe one to suggest. / Lệnh để cập nhật nhánh; không có khi không có lệnh an toàn để gợi ý. */
+	update?: string;
+	/** Where to run `update`, when the branch is checked out in another worktree. / Nơi chạy `update`, khi nhánh đang được checkout ở worktree khác. */
+	folder?: string;
+}
+
+/**
+ * What was compared when a list came out empty, and what would show files. Read from the repo on this machine only, nothing is fetched.
+ * Đã so những gì khi danh sách rỗng, và làm gì thì sẽ có file. Chỉ đọc từ repo trên máy này, không fetch gì.
+ */
+export interface EmptyInfo {
+	/** Full hashes. For all and staged changes `base` is `HEAD`; for the working tree `head` is `HEAD`. / Mã đầy đủ. Với all và staged thì `base` là `HEAD`; với working tree thì `head` là `HEAD`. */
+	base?: string;
+	head?: string;
+	/** Where the two sides split. / Điểm hai vế tách nhau. */
+	split?: string;
+	/** There are changes that this compare leaves out: untracked files hidden by a setting, or changes that are not staged. / Có thay đổi mà kiểu so này bỏ ra: file untracked bị ẩn do cấu hình, hoặc thay đổi chưa stage. */
+	leftOut?: 'untracked' | 'unstaged';
+	/** Swapping the sides would show files. / Đảo hai vế thì sẽ có file. */
+	swapHelps?: boolean;
+	newer?: NewerUpstream;
+	/**
+	 * Set when the remote may have newer commits for compare. `upstream` is what a local branch follows; `lastTime` is in milliseconds, missing when git did not record it.
+	 * Có khi remote có thể đã có commit mới hơn cho compare. `upstream` là nhánh mà nhánh local đi theo; `lastTime` tính bằng mili giây, không có khi git không ghi lại.
+	 */
+	fetch?: { upstream?: string; lastTime?: number };
+}
+
 export interface PageRepo {
 	name: string;
 	path: string;
@@ -121,14 +154,14 @@ export type MessageToPage =
 	| { type: 'commits'; path: string; commits: PageCommit[]; error?: string }
 	| { type: 'section'; repo: number; section: PageSection }
 	/** A new run with the same choice, sent once its list is ready, with either `files` or `error`. / Lần chạy mới với cùng lựa chọn, gửi khi đã có danh sách, kèm `files` hoặc `error`. */
-	| { type: 'refreshed'; repo: number; section: PageSection; files?: PageFile[]; headInBase?: boolean; error?: string }
+	| { type: 'refreshed'; repo: number; section: PageSection; files?: PageFile[]; empty?: EmptyInfo; error?: string }
 	| { type: 'refreshDone' }
 	/** Picked in the Command Palette. / Được chọn trong Command Palette. */
 	| { type: 'command'; command: PageCommand }
 	/** Also sent when the fetch failed. / Fetch lỗi cũng gửi. */
 	| { type: 'fetchDone'; path: string }
-	/** `headInBase`: commit B is already part of commit A, so there is nothing to show. / `headInBase`: commit B đã nằm trong commit A nên không có gì để hiện. */
-	| { type: 'files'; repo: number; files: PageFile[]; headInBase?: boolean }
+	/** `empty` comes only with an empty list. / `empty` chỉ có khi danh sách rỗng. */
+	| { type: 'files'; repo: number; files: PageFile[]; empty?: EmptyInfo }
 	| { type: 'counts'; repo: number; counts: (PageCount | null)[] }
 	| { type: 'repoError'; repo: number; message: string }
 	| { type: 'patch'; repo: number; file: number; patch: PagePatch }
@@ -144,6 +177,8 @@ export type MessageFromPage =
 	| { type: 'listCommits'; path: string; hash?: string }
 	/** Without `repo`, add a section. / Không có `repo` thì thêm section mới. */
 	| { type: 'compare'; repo?: number; path: string; target: Target }
+	/** Swap base and compare of a section. / Đảo base và compare của một section. */
+	| { type: 'swap'; repo: number; run: number }
 	/** Read every section again. / Đọc lại mọi section. */
 	| { type: 'refresh' }
 	/** Fetch a repo that is on the page, then read its section again. / Fetch một repo đang có trong trang, rồi đọc lại section của nó. */

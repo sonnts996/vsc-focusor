@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { CancellationToken } from 'vscode';
 import { parsePatch } from './patchParser';
-import type { FileStatus, Hunk, PageCommit, Target } from './protocol';
+import type { EmptyInfo, FileStatus, Hunk, NewerUpstream, PageCommit, Target } from './protocol';
 
 /**
  * The two sides after refs became commits, so a patch loaded later still matches the list.
@@ -386,19 +386,98 @@ export class GitDiff {
 	}
 
 	/**
-	 * Whether B is already part of A, so comparing from where they split shows nothing. Only for two commits.
-	 * B đã nằm trong A hay chưa; nếu rồi thì so từ điểm tách sẽ không có gì. Chỉ xét kiểu hai commit.
+	 * What was compared when a list came out empty, and what would show files. Only reads this repo; never fetches or changes anything.
+	 * Đã so những gì khi danh sách rỗng, và làm gì thì sẽ có file. Chỉ đọc repo này; không fetch, không đổi gì.
 	 */
-	async isHeadInBase(repoPath: string, target: Target, token?: CancellationToken): Promise<boolean> {
-		if (target.kind !== 'commits' || target.base === target.head) {
-			return false;
+	async describeEmpty(repoPath: string, target: Target, includeUntracked: boolean, token?: CancellationToken): Promise<EmptyInfo> {
+		const info: EmptyInfo = {};
+		try {
+			if (target.kind === 'all' || target.kind === 'staged') {
+				info.base = await this.resolveCommit(repoPath, 'HEAD', { token });
+			} else {
+				const { base, head } = target;
+				[info.base, info.head] = await Promise.all([base, head ?? 'HEAD'].map((ref) => this.resolveCommit(repoPath, ref, { token })));
+				// A branch can be deleted right after the list was read / Nhánh có thể bị xoá ngay sau khi đọc danh sách
+				if (!info.base || !info.head) {
+					return info;
+				}
+				const { stdout } = await this.git(repoPath, ['merge-base', info.base, info.head], { priority: Priority.List, token, okCodes: [0, 1] });
+				info.split = stdout.trim() || undefined;
+				if (head !== null) {
+					info.swapHelps = await this.hasChanges(repoPath, { kind: 'commits', base: head, head: base }, token);
+				}
+				// Only compare matters: new commits on base are not shown anyway. A commit never moves, so two commits need no check
+				// Chỉ vế compare có ý nghĩa: commit mới ở base vốn không được hiện. Commit không bao giờ đổi, nên so hai commit thì không cần xét
+				if (target.kind === 'refs' && head !== null && head !== base) {
+					await this.readUpstream(repoPath, base, head, info, token);
+				}
+			}
+			if (target.kind === 'staged') {
+				const all = await this.listFiles(repoPath, { kind: 'all' }, token, includeUntracked);
+				info.leftOut = all.length > 0 ? 'unstaged' : undefined;
+			} else if (!includeUntracked && (target.kind === 'all' || target.head === null)) {
+				const all = await this.listFiles(repoPath, target, token, true);
+				info.leftOut = all.length > 0 ? 'untracked' : undefined;
+			}
+		} catch (error) {
+			if (error instanceof CompareCancelledError) {
+				throw error;
+			}
+			// These are only hints, and the empty list itself is right / Đây chỉ là gợi ý, còn danh sách rỗng thì vẫn đúng
+			console.warn('Focusor: cannot explain an empty compare', error);
 		}
-		const { code } = await this.git(
-			repoPath,
-			['merge-base', '--is-ancestor', target.head, target.base],
-			{ priority: Priority.List, token, okCodes: [0, 1] }
-		);
-		return code === 0;
+		return info;
+	}
+
+	/** Whether comparing two commits would list any file. / So hai commit thì có file nào không. */
+	private async hasChanges(repoPath: string, target: Target, token?: CancellationToken): Promise<boolean> {
+		const source = await this.resolveSource(repoPath, target, { token, order: ++this.lastListOrder });
+		const { code } = await this.git(repoPath, ['diff', ...DIFF_FLAGS, '--quiet', ...sourceArgs(source), '--'], { priority: Priority.List, token, okCodes: [0, 1] });
+		return code === 1;
+	}
+
+	/** Fill in `newer` and `fetch` for the compare branch, as of the last fetch. / Điền `newer` và `fetch` cho nhánh compare, theo lần fetch gần nhất. */
+	private async readUpstream(repoPath: string, base: string, head: string, info: EmptyInfo, token?: CancellationToken): Promise<void> {
+		if (head.startsWith('refs/remotes/')) {
+			info.fetch = { lastTime: await this.lastFetchTime(repoPath, token) };
+			return;
+		}
+		const format = ['refname', 'upstream', 'upstream:track,nobracket', 'upstream:remotename', 'upstream:remoteref', 'HEAD', 'worktreepath'].map((field) => `%(${field})`).join('%00');
+		const { stdout } = await this.git(repoPath, ['for-each-ref', `--format=${format}`, head], { priority: Priority.List, token });
+		// A pattern also matches refs below it / Mẫu lọc còn khớp cả các ref nằm bên dưới
+		const found = stdout.split('\n').map((line) => line.split('\0')).find(([ref]) => ref === head);
+		if (!found) {
+			return;
+		}
+		const [, upstream, track, remote, remoteRef, isCurrent, worktree] = found;
+		// Comparing a branch with its own upstream stays empty however new that is / So nhánh với chính upstream của nó thì vẫn rỗng, dù upstream mới đến đâu
+		if (!upstream || track === 'gone' || upstream === base) {
+			return;
+		}
+		const behind = Number(/behind (\d+)/.exec(track)?.[1] ?? 0);
+		if (behind > 0 && await this.hasChanges(repoPath, { kind: 'refs', base, head: upstream }, token)) {
+			info.newer = { name: shortName(upstream), behind };
+			// A branch with commits of its own would need a merge, which may not show the same files / Nhánh có commit riêng thì phải merge, và chưa chắc hiện cùng các file đó
+			if (!track.includes('ahead')) {
+				Object.assign(info.newer, await updateCommand(shortName(head), remote, remoteRef, isCurrent === '*', worktree));
+			}
+		}
+		if (upstream.startsWith('refs/remotes/')) {
+			info.fetch = { upstream: shortName(upstream), lastTime: await this.lastFetchTime(repoPath, token) };
+		}
+	}
+
+	/** Git keeps this per worktree while the remote branches are shared, so take the newest. / Git ghi riêng cho từng worktree trong khi nhánh remote dùng chung, nên lấy lần mới nhất. */
+	private async lastFetchTime(repoPath: string, token?: CancellationToken): Promise<number | undefined> {
+		const { stdout } = await this.git(repoPath, ['rev-parse', '--git-common-dir'], { priority: Priority.List, token });
+		const gitDir = path.resolve(repoPath, stdout.replace(/\r?\n$/, ''));
+		const worktrees = await fs.promises.readdir(path.join(gitDir, 'worktrees')).catch(() => []);
+		const times = await Promise.all([gitDir, ...worktrees.map((name) => path.join(gitDir, 'worktrees', name))].map(async (dir) => {
+			const stat = await fs.promises.stat(path.join(dir, 'FETCH_HEAD')).catch(() => undefined);
+			// A fetch that fails can leave the file empty / Fetch lỗi có thể để lại file rỗng
+			return stat && stat.size > 0 ? stat.mtimeMs : 0;
+		}));
+		return Math.max(...times) || undefined;
 	}
 
 	private async readCommits(repoPath: string, args: string[], token?: CancellationToken): Promise<PageCommit[]> {
@@ -664,6 +743,22 @@ export class GitDiff {
 
 function shortName(ref: string): string {
 	return ref.replace(/^refs\/(heads|remotes)\//, '');
+}
+
+/** How the user can move a branch up to its upstream. / Cách người dùng đưa một nhánh lên bằng upstream của nó. */
+async function updateCommand(name: string, remote: string, remoteRef: string, isCurrent: boolean, worktree: string): Promise<Pick<NewerUpstream, 'update' | 'folder'>> {
+	if (isCurrent) {
+		return { update: 'git pull' };
+	}
+	if (worktree) {
+		// Git refuses to fetch into a branch that is checked out somewhere, and its folder may be gone / Git không cho fetch vào nhánh đang được checkout ở đâu đó, và thư mục đó có thể không còn
+		const exists = await fs.promises.stat(worktree).then((stat) => stat.isDirectory(), () => false);
+		return exists ? { update: 'git pull', folder: worktree } : {};
+	}
+	const source = remoteRef.replace(/^refs\/heads\//, '');
+	// Names go into a shell, where some characters run code; `.` is an upstream in this same repo / Tên sẽ được đưa vào shell, nơi một số ký tự làm chạy mã; `.` là upstream nằm ngay trong repo này
+	const isSafe = remote !== '.' && [name, remote, source].every((text) => /^\w[\w./-]*$/.test(text));
+	return isSafe ? { update: `git fetch ${remote} ${source}:${name}` } : {};
 }
 
 /** Arguments that limit `git diff` to one tracked or untracked file. / Tham số để `git diff` chỉ xét một file, đã track hoặc untracked. */

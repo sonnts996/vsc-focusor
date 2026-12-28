@@ -30,14 +30,16 @@ Each repository has its own section and its own choice:
 |---|---|
 | All changes | Files on disk compared with `HEAD`, including untracked files unless `git.untrackedChanges` is `hidden` |
 | Staged | Staged changes compared with `HEAD` |
-| Two branches | What changed in B since it split from A. B can also be the working tree |
-| Two commits | What B changed since it split from A. Choose from the newest 1,000 commits, or paste the hash of any other one |
+| Two branches | What changed in **Compare** since it split from **Base**, like a pull request from Compare into Base. Compare can also be the working tree |
+| Two commits | What **Compare** changed since it split from **Base**. Choose from the newest 1,000 commits, or paste the hash of any other one |
 
 ### Use the Page
 
+- The buttons are icons; hover over one to see what it does.
+- The title of a section shows the direction, such as `base: main ← compare: feature/login`. **Swap base and compare** turns it around, in the title or in the form. It is off while Compare is the working tree.
 - **Edit** changes the choice of a section, and **Add Repository** adds another repository to the page.
 - **Open in New Tab** opens one repository of the page in its own Compare tab, with the same choice.
-- If commit B is already part of commit A there is nothing to show; the page says so and offers **Swap A and B**.
+- When there are no changes, the section lists what was compared, with the commit of each side and where they split, and what you can try: swapping the sides, choosing the upstream of a Compare branch that is behind it, or fetching, with the time of the last fetch. Swapping and the upstream are suggested only when they would show files. It only reads the repository on your machine; you run the suggested commands yourself.
 - The page does not update by itself. **Refresh** reads every section again, and **Fetch** fetches all remotes of one repository.
 - Click a file in the tree to jump to its diff. Right-click it and choose **Open local file** to edit it in a new tab.
 - The arrow on a file collapses or expands its diff, and the copy button copies its path starting with the repository folder, such as `shop-api/src/orders/total.ts`.
