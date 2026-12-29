@@ -60,7 +60,9 @@ What the section shows depends on Base:
 - The file tree has the same three views as the Changes view: `list`, `tree` and `compact`. A toolbar button switches between them, and the diffs follow the order of the tree. The choice is saved in `focusor.compare.viewMode` and does not change the Changes view.
 - **Find in diffs**, `Cmd+F` on macOS or `Ctrl+F` elsewhere, searches the added, removed and unchanged lines of every diff on the page, including collapsed files and diffs that have not loaded yet. `Enter` and `Shift+Enter` go to the next and previous result, and `Escape` closes it. Upper and lower case are the same, and it stops at 10,000 results.
 - Files the search cannot read, such as images and large diffs that still wait for **Load diff**, are counted next to the results. File names are not searched.
-- Diffs load as you scroll. Large ones wait for **Load diff**, and files that cannot be shown as text, such as images, have an **Open** button.
+- Diffs load as you scroll. Large ones wait for **Load diff**, and files that are not supported or cannot be read say so and have an **Open** button.
+- Code has the colors of your VS Code theme, including `editor.tokenColorCustomizations`, for every language with a grammar from VS Code or an installed extension. They follow when you change the theme. Italic and bold text, bracket pair colors and semantic colors are not shown. This uses [vscode-textmate](https://github.com/microsoft/vscode-textmate) and [vscode-oniguruma](https://github.com/microsoft/vscode-oniguruma), both under the MIT license.
+- Images show a preview of both sides, with their size. PNG, JPEG, GIF (first frame), WebP, BMP, ICO and AVIF are supported. Images over 2 MB, both sides together, wait for **Load preview**, and a side over 20 MB can only be opened. SVG files are shown as text.
 - Side-by-side or inline follows the `diffEditor.renderSideBySide`, `diffEditor.useInlineViewWhenSpaceIsLimited` and `diffEditor.renderSideBySideInlineBreakpoint` settings of VS Code.
 
 ## More Features

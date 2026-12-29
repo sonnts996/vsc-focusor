@@ -163,6 +163,23 @@ button.row { display: flex; gap: 6px; }
 .hints > li { margin-bottom: 6px; overflow-wrap: anywhere; }
 .hints code { padding: 1px 4px; border-radius: 3px; font-family: var(--vscode-editor-font-family); color: var(--vscode-textPreformat-foreground, inherit); background: var(--vscode-textPreformat-background, transparent); }
 .note.error { color: var(--vscode-errorForeground); white-space: pre-wrap; }
+.notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; color: var(--vscode-foreground); }
+/* On a row of its own, below the text and the button / Nằm riêng một hàng, dưới câu và nút */
+.notice > .error { flex: 1 0 100%; order: 1; color: var(--vscode-errorForeground); white-space: pre-wrap; }
+
+.images { display: flex; flex-wrap: wrap; gap: 12px; padding: 10px 12px; }
+.images.inline { flex-direction: column; }
+.images > figure { min-width: 0; margin: 0; padding-left: 8px; border-left: 3px solid transparent; }
+.images.split > figure { flex: 1 1 0; }
+.images > .base { border-color: var(--vscode-gitDecoration-deletedResourceForeground); }
+.images > .compare { border-color: var(--vscode-gitDecoration-addedResourceForeground); }
+.images figcaption { margin-bottom: 6px; color: var(--vscode-descriptionForeground); }
+/* The squares show through where the image is transparent / Ô caro lộ ra ở chỗ ảnh trong suốt */
+.images canvas {
+	display: block; max-width: 100%; max-height: 60vh; object-fit: contain;
+	background: repeating-conic-gradient(var(--vscode-diffEditor-diagonalFill, rgba(128, 128, 128, .3)) 0 25%, #0000 0 50%) 0 0 / 16px 16px;
+}
+.images .notice { padding: 0; }
 
 .part { content-visibility: auto; }
 .diff {
@@ -172,7 +189,8 @@ button.row { display: flex; gap: 6px; }
 .diff col.number { width: 5ch; }
 .diff td { padding: 0 6px; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
 .diff td.number { text-align: right; white-space: nowrap; color: var(--vscode-editorLineNumber-foreground); user-select: none; }
-.diff td.text { padding-left: 2ch; }
+/* Text without a syntax color, as in the editor / Chữ không có màu cú pháp, như trong editor */
+.diff td.text { padding-left: 2ch; color: var(--vscode-editor-foreground, inherit); }
 /* A sign as well as a color, and it is not copied with the text / Có cả dấu chứ không chỉ màu, và không bị copy cùng nội dung */
 .diff td.text::before { content: ' '; display: inline-block; width: 1.5ch; margin-left: -1.5ch; }
 .diff .add td.text::before, .diff td.text.add::before { content: '+'; }
@@ -180,7 +198,7 @@ button.row { display: flex; gap: 6px; }
 .diff .add { background: var(--vscode-diffEditor-insertedLineBackground, rgba(155, 185, 85, .2)); }
 .diff .delete { background: var(--vscode-diffEditor-removedLineBackground, rgba(255, 0, 0, .2)); }
 /* No line on this side / Bên này không có dòng nào */
-.diff .gap {
+.diff .gap, .images > .gap {
 	background: linear-gradient(-45deg, var(--vscode-diffEditor-diagonalFill) 12.5%, #0000 12.5% 50%, var(--vscode-diffEditor-diagonalFill) 50% 62.5%, #0000 62.5%) 0 0 / 8px 8px;
 }
 .diff.split td.number:nth-child(3) { border-left: 1px solid var(--vscode-panel-border, var(--vscode-contrastBorder, transparent)); }

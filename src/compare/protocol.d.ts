@@ -121,6 +121,8 @@ export interface PageFile {
 	submodule: boolean;
 	/** There is a file on disk to open. / Có file trên ổ đĩa để mở. */
 	local: boolean;
+	/** The name is of an image the page can show. / Tên là của loại ảnh mà trang hiện được. */
+	image: boolean;
 }
 
 /** How the file tree shows folders; the same choices as the Changes view. / Cây file hiện thư mục thế nào; cùng các lựa chọn với tab Changes. */
@@ -145,6 +147,16 @@ export interface PageCount {
 	large: boolean;
 }
 
+/** Colored parts of one line, flat: start, length, position of the color in the palette, and so on. / Các phần có màu của một dòng, dạng phẳng: đầu, dài, vị trí màu trong bảng màu, rồi lặp lại. */
+export type LineColors = number[];
+
+/** One side of an image. / Một vế của ảnh. */
+export interface PageImage {
+	/** MIME type. / Kiểu MIME. */
+	type: string;
+	data: Uint8Array;
+}
+
 export interface PagePatch {
 	hunks: Hunk[];
 	/** Same as in `PageCount`. / Như trong `PageCount`. */
@@ -152,6 +164,10 @@ export interface PagePatch {
 	/** Not loaded because of its size; load again with `force`. / Không tải vì lớn; tải lại với `force`. */
 	large: boolean;
 	stale: boolean;
+	/** Why a text diff is not shown; missing for a file type the page does not support. / Vì sao không hiện diff chữ; không có khi trang không hỗ trợ loại file. */
+	limit?: 'size' | 'line';
+	/** The sides that have the file, in the direction of the page. / Các vế có file, theo chiều của trang. */
+	image?: { base?: PageImage; head?: PageImage };
 }
 
 /**
@@ -182,7 +198,11 @@ export type MessageToPage =
 	| { type: 'counts'; repo: number; counts: (PageCount | null)[] }
 	| { type: 'repoError'; repo: number; message: string }
 	| { type: 'patch'; repo: number; file: number; patch: PagePatch }
-	| { type: 'patchError'; repo: number; file: number; message: string };
+	| { type: 'patchError'; repo: number; file: number; message: string }
+	/** Colors of the theme in use; a new version comes with each theme. / Các màu của theme đang dùng; mỗi theme một version mới. */
+	| { type: 'palette'; version: number; colors: string[] }
+	/** Syntax colors of a patch sent before, by hunk and row; without hunks, the patch has no colors any more. / Màu cú pháp của một patch đã gửi trước đó, theo hunk và dòng; không có hunk nào thì patch không còn màu. */
+	| { type: 'colors'; repo: number; file: number; version: number; hunks: LineColors[][] };
 
 /** Same as pressing the button in the page. / Như bấm nút tương ứng trong trang. */
 export type PageCommand = 'refresh' | 'expandAllFiles' | 'collapseAllFiles' | 'toggleViewMode';

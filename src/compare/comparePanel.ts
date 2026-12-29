@@ -3,7 +3,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { CompareCancelledError, CompareFile, flipHunks, GitDiff, isHash, LineCount, MISSING } from './gitDiff';
-import type { EmptyInfo, FileMenuContext, MessageFromPage, MessageToPage, PageCommand, PageCommit, PageCount, PageFile, PageRepo, PageSection, PageSettings, Side, Target, ViewMode } from './protocol';
+import type { EmptyInfo, FileMenuContext, Hunk, MessageFromPage, MessageToPage, PageCommand, PageCommit, PageCount, PageFile, PageImage, PagePatch, PageRepo, PageSection, PageSettings, Side, Target, ViewMode } from './protocol';
+import { Syntax } from './syntax';
 
 export interface CompareRepo extends PageRepo {
 	includeUntracked: boolean;
@@ -53,6 +54,10 @@ interface Section {
 	empty?: EmptyInfo;
 	counts?: (PageCount | null)[];
 	error?: string;
+	/** Patches on the page, in git's direction, to color again when the theme changes. / Các patch đang có trên trang, theo chiều của git, để tô lại khi đổi theme. */
+	patches: Map<number, Hunk[]>;
+	/** Files that have colors on the page. / Các file đang có màu trên trang. */
+	colored: Set<number>;
 	/** A newer run still reading its list; this one stays in use until then. / Lần chạy mới hơn đang đọc danh sách; tới lúc đó vẫn dùng lần chạy này. */
 	next?: Section;
 }
@@ -64,6 +69,23 @@ const LARGE_PATCH_BYTES = 512 * 1024;
 const MAX_PATCH_BYTES = 10 * 1024 * 1024;
 // One line cannot be drawn in pieces, and a very long one freezes the page / Một dòng không chia ra vẽ dần được, dòng quá dài sẽ làm đơ trang
 const MAX_LINE_LENGTH = 200_000;
+// Both sides together; past this an image loads only when the user asks / Tính cả hai vế; vượt mức này thì ảnh chỉ tải khi người dùng yêu cầu
+const AUTO_IMAGE_BYTES = 2 * 1024 * 1024;
+// For one side; past this the page only offers to open it / Tính một vế; vượt mức này thì trang chỉ cho mở file
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+// Past this a side is colored from the diff alone / Vượt mức này thì một vế chỉ được tô màu dựa vào diff
+const MAX_COLOR_BYTES = 2 * 1024 * 1024;
+/** Images the page can decode, by extension. / Các loại ảnh trang giải mã được, theo đuôi file. */
+const IMAGE_TYPES = new Map([
+	['.png', 'image/png'],
+	['.jpg', 'image/jpeg'],
+	['.jpeg', 'image/jpeg'],
+	['.gif', 'image/gif'],
+	['.webp', 'image/webp'],
+	['.bmp', 'image/bmp'],
+	['.ico', 'image/x-icon'],
+	['.avif', 'image/avif'],
+]);
 const VIEW_MODES: readonly ViewMode[] = ['list', 'tree', 'compact'];
 
 /**
@@ -73,8 +95,11 @@ const VIEW_MODES: readonly ViewMode[] = ['list', 'tree', 'compact'];
 export class ComparePanel {
 	private static readonly panels = new Map<number, ComparePanel>();
 	private static nextId = 1;
+	/** Shared by all tabs, and gone with the last one. / Dùng chung cho mọi tab, và mất cùng tab cuối cùng. */
+	private static syntax: Syntax | undefined;
 
 	private readonly id = ComparePanel.nextId++;
+	private readonly syntax: Syntax;
 	private readonly sections: Section[] = [];
 	private readonly cancellation = new vscode.CancellationTokenSource();
 	/** Repos, refs and commits the page may choose, by repo path. / Repo, ref và commit trang được phép chọn, theo đường dẫn repo. */
@@ -82,6 +107,8 @@ export class ComparePanel {
 	private nextRun = 1;
 	private ready = false;
 	private lastRefresh = 0;
+	/** Version of the palette the page has. / Version của bảng màu trang đang có. */
+	private palette?: number;
 	/** Repos being fetched, by path. / Các repo đang fetch, theo đường dẫn. */
 	private readonly fetching = new Set<string>();
 
@@ -150,6 +177,7 @@ export class ComparePanel {
 		choices: Choice[]
 	) {
 		ComparePanel.panels.set(this.id, this);
+		this.syntax = ComparePanel.syntax ??= new Syntax();
 		const listeners = [
 			vscode.workspace.onDidChangeConfiguration((event) => {
 				if (event.affectsConfiguration('diffEditor') || event.affectsConfiguration('focusor.compare.viewMode')) {
@@ -164,10 +192,21 @@ export class ComparePanel {
 					this.post({ type: 'repos', repos: this.offeredRepos() });
 				}
 			}),
+			this.syntax.onDidChange(() => {
+				for (const section of this.sections) {
+					for (const file of section.patches.keys()) {
+						void this.sendColors(section, file);
+					}
+				}
+			}),
 		];
 		panel.onDidDispose(() => {
 			ComparePanel.panels.delete(this.id);
 			listeners.forEach((listener) => listener.dispose());
+			if (ComparePanel.panels.size === 0) {
+				ComparePanel.syntax?.dispose();
+				ComparePanel.syntax = undefined;
+			}
 			// Drops git commands that are queued or running for this tab / Bỏ các lệnh git đang chờ hoặc đang chạy cho tab này
 			this.cancellation.cancel();
 			this.cancellation.dispose();
@@ -354,7 +393,7 @@ export class ComparePanel {
 	}
 
 	private newRun(repo: CompareRepo, target: Target): Section {
-		return { run: this.nextRun++, repo, target, cancellation: new vscode.CancellationTokenSource() };
+		return { run: this.nextRun++, repo, target, cancellation: new vscode.CancellationTokenSource(), patches: new Map(), colored: new Set() };
 	}
 
 	private async refresh(): Promise<void> {
@@ -425,6 +464,7 @@ export class ComparePanel {
 	 */
 	private sendAll(): void {
 		this.ready = true;
+		this.palette = undefined;
 		this.post({ type: 'settings', settings: readSettings() });
 		this.post({ type: 'open', repos: this.offeredRepos(), sections: this.sections.map(pageSection) });
 		for (const section of this.sections) {
@@ -482,6 +522,7 @@ export class ComparePanel {
 				status: pageStatus(file),
 				submodule: file.submodule,
 				local: !file.submodule && await isOnDisk(repoPath, file),
+				image: isImage(file),
 			})));
 			section.files = files;
 		} catch (error) {
@@ -531,18 +572,107 @@ export class ComparePanel {
 				}
 				if (count?.openOnly || count?.large) {
 					const { openOnly, large } = count;
+					if (openOnly && isImage(file)) {
+						const patch = await this.imagePatch(section, file, force);
+						this.postFor(section, (repo) => ({ type: 'patch', repo, file: fileIndex, patch }));
+						return;
+					}
 					this.postFor(section, (repo) => ({ type: 'patch', repo, file: fileIndex, patch: { hunks: [], openOnly, large, stale: false } }));
 					return;
 				}
 			}
 			const { hunks, binary, tooLarge, stale } = await gitDiff.loadPatch(repoPath, file, token, force ? MAX_PATCH_BYTES : LARGE_PATCH_BYTES);
-			const openOnly = binary || (force && tooLarge) || hunks.some(({ rows }) => rows.some(({ text }) => text.length > MAX_LINE_LENGTH));
-			this.postFor(section, (repo) => ({ type: 'patch', repo, file: fileIndex, patch: { hunks: openOnly ? [] : file.source.reversed ? flipHunks(hunks) : hunks, openOnly, large: tooLarge, stale } }));
+			if (binary && isImage(file)) {
+				const patch = await this.imagePatch(section, file, force);
+				this.postFor(section, (repo) => ({ type: 'patch', repo, file: fileIndex, patch }));
+				return;
+			}
+			const hasLongLine = hunks.some(({ rows }) => rows.some(({ text }) => text.length > MAX_LINE_LENGTH));
+			const limit = force && tooLarge ? 'size' : hasLongLine ? 'line' : undefined;
+			const openOnly = binary || limit !== undefined;
+			this.postFor(section, (repo) => ({ type: 'patch', repo, file: fileIndex, patch: { hunks: openOnly ? [] : file.source.reversed ? flipHunks(hunks) : hunks, openOnly, large: tooLarge, stale, limit } }));
+			if (!openOnly && !stale && !file.submodule && hunks.length > 0) {
+				section.patches.set(fileIndex, hunks);
+				// Not awaited: the diff is there already, colors come when they are ready / Không chờ: diff đã có rồi, màu xong lúc nào thì tới lúc đó
+				void this.sendColors(section, fileIndex);
+			}
 		} catch (error) {
 			if (!(error instanceof CompareCancelledError)) {
 				this.postFor(section, (repo) => ({ type: 'patchError', repo, file: fileIndex, message: errorText(error) }));
 			}
 		}
+	}
+
+	/** Colors for a diff the page already has. / Màu cho một diff mà trang đã có. */
+	private async sendColors(section: Section, fileIndex: number): Promise<void> {
+		const { repo: { path: repoPath }, cancellation: { token } } = section;
+		const file = section.files![fileIndex];
+		const hunks = section.patches.get(fileIndex)!;
+		try {
+			const result = await this.syntax.colorize({
+				oldPath: file.oldPath ?? file.path,
+				path: file.path,
+				hunks,
+				read: async (side) => (await this.host.gitDiff.readSide(repoPath, file, side, MAX_COLOR_BYTES, token))?.data?.toString('utf8'),
+				token,
+			});
+			if (!result) {
+				// The page would keep the colors of the theme before / Nếu không báo thì trang giữ màu của theme trước
+				if (section.colored.delete(fileIndex) && this.palette !== undefined) {
+					const version = this.palette;
+					this.postFor(section, (repo) => ({ type: 'colors', repo, file: fileIndex, version, hunks: [] }));
+				}
+				return;
+			}
+			section.colored.add(fileIndex);
+			const { version, colors, base, head } = result;
+			const { reversed } = file.source;
+			// Turning a diff around moves rows, but line numbers still say which one it is / Đảo diff làm các dòng đổi chỗ, nhưng số dòng vẫn cho biết đó là dòng nào
+			const lines = (reversed ? flipHunks(hunks) : hunks).map(({ rows }) => rows.map(({ kind, oldLine, newLine }) => {
+				const inBase = kind === (reversed ? 'add' : 'delete');
+				const line = reversed ? (inBase ? newLine : oldLine) : (inBase ? oldLine : newLine);
+				return (inBase ? base : head).get(line!) ?? [];
+			}));
+			if (this.palette !== version) {
+				this.palette = version;
+				this.post({ type: 'palette', version, colors });
+			}
+			this.postFor(section, (repo) => ({ type: 'colors', repo, file: fileIndex, version, hunks: lines }));
+		} catch (error) {
+			if (!(error instanceof CompareCancelledError)) {
+				// The diff can be read without colors / Không có màu thì diff vẫn đọc được
+				console.warn('Focusor: cannot color a diff', error);
+			}
+		}
+	}
+
+	/** Both sides of an image, unless it is too large. / Cả hai vế của ảnh, trừ khi ảnh quá lớn. */
+	private async imagePatch({ repo, cancellation: { token } }: Section, file: CompareFile, force: boolean): Promise<PagePatch> {
+		if (!force && (file.bytes ?? 0) > AUTO_IMAGE_BYTES) {
+			return { hunks: [], openOnly: false, large: true, stale: false };
+		}
+		const sides = await Promise.all((['base', 'head'] as const).map((side) => this.host.gitDiff.readSide(repo.path, file, side, MAX_IMAGE_BYTES, token))).catch((error) => {
+			if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+				return undefined;
+			}
+			throw error;
+		});
+		if (!sides) {
+			// Deleted from disk since it was listed / Đã bị xoá khỏi ổ đĩa sau khi lấy danh sách
+			return { hunks: [], openOnly: false, large: false, stale: true };
+		}
+		const [base, head] = sides;
+		if (base?.tooLarge || head?.tooLarge) {
+			return { hunks: [], openOnly: true, large: false, stale: false, limit: 'size' };
+		}
+		const toImage = (name: string, data?: Buffer): PageImage | undefined => data && {
+			type: imageType(name) ?? '',
+			// A Buffer would be turned into JSON on its way to the page / Buffer sẽ bị đổi thành JSON trên đường tới trang
+			data: new Uint8Array(data),
+		};
+		const old = toImage(file.oldPath ?? file.path, base?.data);
+		const current = toImage(file.path, head?.data);
+		return { hunks: [], openOnly: true, large: false, stale: false, image: file.source.reversed ? { base: current, head: old } : { base: old, head: current } };
 	}
 
 	/**
@@ -614,6 +744,14 @@ function pageCount(file: CompareFile, { binary, tooLarge = false, ...count }: Li
 	// Without changed lines the patch is short however big the file is / Không có dòng thay đổi thì patch luôn ngắn, dù file lớn đến đâu
 	const large = !binary && (tooLarge || lines > LARGE_DIFF_LINES || (lines > 0 && (file.bytes ?? 0) > LARGE_PATCH_BYTES));
 	return { added, deleted, unknown: binary || tooLarge, openOnly: binary, large };
+}
+
+function imageType(name: string): string | undefined {
+	return IMAGE_TYPES.get(path.extname(name).toLowerCase());
+}
+
+function isImage({ path: name, submodule }: CompareFile): boolean {
+	return !submodule && imageType(name) !== undefined;
 }
 
 function pageSection({ run, repo, target }: Section): PageSection {

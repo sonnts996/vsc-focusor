@@ -9,6 +9,8 @@ All notable changes to the "focusor" extension will be documented in this file.
 - **Compare**: Quick choices in the form for all changes, staged changes and, new, unstaged changes.
 - **Compare**: A button on each section, and in the form, that swaps the two sides. It works for every combination.
 - **Compare**: A section without changes now says what was compared, with the commit of each side and where they split, and suggests what to try: swap the sides, use the upstream when the Compare branch is behind it, or fetch, with the time of the last fetch. It suggests the first two only when they would show files, and points out hidden untracked files and changes that are not staged. Focusor does not run these commands for you.
+- **Compare**: Syntax colors in diffs, from your VS Code theme and the grammars of VS Code and your extensions. They follow when the theme changes.
+- **Compare**: A preview of both sides of an image. Images over 2 MB wait for **Load preview**.
 
 ### Changed
 - **Compare**: The form no longer asks for the kind of comparison first. Each side has one box that searches branches, tags and commits together.
@@ -16,6 +18,7 @@ All notable changes to the "focusor" extension will be documented in this file.
 - **Compare**: Sections for all changes and staged changes now show their direction too, such as `base: HEAD ← compare: Working tree`.
 - **Compare**: The two sides are now called Base and Compare instead of A and B, and sections show the direction as `base: main ← compare: feature`, like a pull request.
 - **Compare**: Add Repository, Refresh, Edit, Fetch and Open in New Tab are now icons with tooltips.
+- **Compare**: Files without a diff now say why, such as an unsupported file type, a large file or a file that cannot be read, next to a clearer button.
 
 ## [0.2.0] - 2026-12-28
 

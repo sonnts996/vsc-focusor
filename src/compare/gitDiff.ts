@@ -98,11 +98,15 @@ interface GitOptions extends Partial<ListTask> {
 	input?: string;
 	/** Stop git once it prints more than this. / Dừng git khi in ra quá mức này. */
 	maxBytes?: number;
+	/** Only `data` is needed, so `stdout` stays empty. / Chỉ cần `data`, nên `stdout` để trống. */
+	raw?: boolean;
 }
 
 interface GitResult {
 	code: number;
 	stdout: string;
+	/** The same output as bytes, for files that are not text. / Cùng kết quả đó dạng byte, cho file không phải chữ. */
+	data: Buffer;
 	bytes: number;
 	tooLarge: boolean;
 }
@@ -372,6 +376,41 @@ export class GitDiff {
 			// Two equal blobs print nothing, while a normal rename still prints a header / Hai blob giống nhau thì không in gì, còn đổi tên thường vẫn in tiêu đề
 			stale: !file.unchanged && ((sections === 0 && !isNestedRename(file)) || sameContent || (sections > 1 && file.oldPath !== undefined)),
 		};
+	}
+
+	/**
+	 * One side of a file as bytes, in git's direction; undefined when that side has no file.
+	 * Một vế của file dạng byte, theo chiều của git; undefined khi vế đó không có file.
+	 */
+	async readSide(
+		repoPath: string,
+		file: CompareFile,
+		side: 'base' | 'head',
+		maxBytes: number,
+		token?: CancellationToken
+	): Promise<{ data?: Buffer; tooLarge: boolean } | undefined> {
+		const isBase = side === 'base';
+		if (isBase ? file.status === 'U' || file.oldMode === MISSING : file.status === 'D' || file.newMode === MISSING) {
+			return undefined;
+		}
+		const source = file.source[side];
+		const name = isBase ? file.oldPath ?? file.path : file.path;
+		if (source.kind === 'worktree') {
+			throwIfCancelled(token);
+			const fullPath = path.join(repoPath, name);
+			const stat = await fs.promises.lstat(fullPath);
+			// Following a link would show a file that git does not compare / Đi theo link sẽ hiện một file mà git không so
+			if (!stat.isFile()) {
+				return undefined;
+			}
+			return stat.size > maxBytes ? { tooLarge: true } : { data: await fs.promises.readFile(fullPath), tooLarge: false };
+		}
+		const { data, tooLarge } = await this.git(
+			repoPath,
+			['cat-file', 'blob', `${source.kind === 'commit' ? source.commit : ':0'}:${name}`],
+			{ priority: Priority.Patch, token, maxBytes, raw: true }
+		);
+		return tooLarge ? { tooLarge } : { data, tooLarge };
 	}
 
 	/**
@@ -796,7 +835,7 @@ export class GitDiff {
 		if (!gitPath) {
 			throw new Error('Git is not available.');
 		}
-		const { token, okCodes = [0], input, maxBytes = Infinity } = options;
+		const { token, okCodes = [0], input, maxBytes = Infinity, raw = false } = options;
 		return new Promise<GitResult>((resolve, reject) => {
 			const child = spawn(gitPath, [...GLOBAL_FLAGS, ...args], {
 				cwd,
@@ -836,7 +875,8 @@ export class GitDiff {
 				if (token?.isCancellationRequested) {
 					reject(new CompareCancelledError());
 				} else if (tooLarge || (code !== null && okCodes.includes(code))) {
-					resolve({ code: code ?? 0, stdout: Buffer.concat(chunks).toString('utf8'), bytes, tooLarge });
+					const data = Buffer.concat(chunks);
+					resolve({ code: code ?? 0, stdout: raw ? '' : data.toString('utf8'), data, bytes, tooLarge });
 				} else {
 					reject(new Error(stderr.trim() || `git ${args[0]} exited with code ${code}`));
 				}

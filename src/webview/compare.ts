@@ -3,8 +3,10 @@ import { CompareForm, isUncommitted, sideName, SWAP_LABEL } from './compareForm.
 import { DiffView, Layout, readingOrder } from './diffTable.js';
 import { element, iconButton, setIcon } from './dom.js';
 import { fileTree, statusBadge } from './fileTree.js';
+import { imageView } from './imageView.js';
 import { ScrollHold } from './scrollHold.js';
 import { findIn, Match, sameMatch } from './search.js';
+import { SyntaxColors } from './syntaxColors.js';
 
 declare function acquireVsCodeApi(): { postMessage(message: MessageFromPage): void };
 
@@ -35,6 +37,8 @@ interface FileView {
 	/** The user asked to load this large diff. / Người dùng đã bấm tải diff lớn này. */
 	forced: boolean;
 	diff?: DiffView;
+	/** Come after the diff, or never. / Tới sau diff, hoặc không bao giờ tới. */
+	colors?: SyntaxColors;
 	/** What the body shows now; empty until something is drawn. / Phần thân đang hiện gì; trống khi chưa vẽ. */
 	shown?: Layout | 'load' | 'open';
 	/** The body still holds the diff from before a refresh. / Phần thân còn giữ diff của trước lần refresh. */
@@ -91,6 +95,8 @@ const MAX_SEARCH_LOADING = 4;
 const HUNK_EXTRA_LINES = 7;
 const HUNK_CHANGED_LINES = 6;
 const MAX_GUESSED_HUNKS = 6;
+// Room kept for an image that is not drawn yet / Chỗ chừa cho ảnh chưa vẽ
+const IMAGE_HEIGHT = 240;
 // How long the copy button shows the result / Nút copy hiện kết quả trong bao lâu
 const COPY_RESULT_MS = 1500;
 // Wait for a pause in typing before searching / Chờ ngừng gõ rồi mới tìm
@@ -144,6 +150,7 @@ let beforeCollapse: { place: Place; scrollTop: number } | undefined;
 let refreshing = false;
 /** Repos being fetched, by path. / Các repo đang fetch, theo đường dẫn. */
 const fetching = new Set<string>();
+let palette: { version: number; colors: string[] } | undefined;
 let settings: PageSettings = { viewMode: 'compact', sideBySide: false, inlineWidth: 0 };
 let layout: Layout = 'inline';
 /** How the tree is built now, which can lag behind the setting while the tab is hidden. / Cây đang được dựng theo kiểu nào, có thể chậm hơn cấu hình khi tab bị che. */
@@ -159,10 +166,12 @@ const nearScreen = new IntersectionObserver((entries) => {
 		if (isIntersecting) {
 			near.add(view);
 			show(view);
+			paint(view);
 		} else {
 			// Scrolled past before its turn, so do not load it / Đã cuộn qua trước khi tới lượt thì không tải nữa
 			near.delete(view);
 			waiting.delete(view);
+			view.colors?.clear();
 		}
 	}
 	// Only results near the screen are colored / Chỉ tô màu kết quả ở gần màn hình
@@ -440,6 +449,7 @@ function forgetFiles(repo: RepoView): void {
 		near.delete(view);
 		waiting.delete(view);
 		wanted.delete(view);
+		view.colors?.clear();
 		resultCount -= view.matches?.length ?? 0;
 		// Its answer will never come / Câu trả lời cho nó sẽ không bao giờ tới
 		if (view.loading) {
@@ -507,6 +517,8 @@ function refreshSection(index: number, section: PageSection, files: PageFile[] |
 				setBody(view, before.diff.root);
 				view.diff = before.diff;
 				view.outdated = true;
+				view.colors = before.colors;
+				paint(view);
 			}
 		}
 		if (before.row === selectedRow) {
@@ -756,7 +768,7 @@ function emptyContent(repo: number, info: EmptyInfo = {}): HTMLElement[] {
 		reason = `No changes. ${head} has commits of its own, but its files are the same as when it split from ${base}.`;
 	}
 	if (info.swapHelps) {
-		const swap = element('button', 'button secondary', SWAP_LABEL);
+		const swap = element('button', 'button', SWAP_LABEL);
 		swap.addEventListener('click', () => swapSides(repo));
 		// The other direction can be compared in another way / Chiều ngược lại có thể được so theo cách khác
 		const result = isHeadUncommitted ? `every difference from ${head} to ${base}`
@@ -865,8 +877,10 @@ function showCounts(repo: number, counts: (PageCount | null)[]): void {
 		if (!count.unknown) {
 			view.stat.replaceChildren(element('span', 'added', `+${count.added}`), element('span', 'deleted', `−${count.deleted}`));
 		}
-		if (buttonFor(view)) {
+		if (skipReason(view)) {
 			wanted.delete(view);
+		}
+		if (buttonFor(view)) {
 			show(view);
 		} else if (view.body.childElementCount === 0) {
 			reserveHeight(view);
@@ -1070,9 +1084,12 @@ function searchFile(view: FileView): void {
 
 /** Why the search leaves a file out. A submodule has no text of its own, so it is not reported. / Vì sao tìm kiếm bỏ qua một file. Submodule không có chữ của riêng nó nên không cần báo. */
 function skipReason(view: FileView): 'large' | 'openOnly' | 'failed' | 'stale' | undefined {
-	const button = buttonFor(view);
-	if (button) {
-		return button === 'load' ? 'large' : 'openOnly';
+	// An image is shown without a button, but has no text either / Ảnh hiện ra mà không cần nút, nhưng cũng không có chữ
+	if (view.count?.openOnly || view.patch?.openOnly) {
+		return 'openOnly';
+	}
+	if (buttonFor(view)) {
+		return 'large';
 	}
 	if (view.failed) {
 		return 'failed';
@@ -1326,7 +1343,10 @@ function colorResults(): void {
 		const text = cell.firstChild!;
 		return new StaticRange({ startContainer: text, startOffset: match.start, endContainer: text, endOffset: match.start + match.length });
 	});
+	// Above the syntax colors / Nằm trên màu cú pháp
 	const others = new Highlight();
+	const now = new Highlight(...current ? rangesOf(current.view, current.match) : []);
+	others.priority = now.priority = 1;
 	for (const view of near) {
 		for (const match of view.matches ?? []) {
 			if (view !== current?.view || !isSame(match, current.match)) {
@@ -1335,7 +1355,14 @@ function colorResults(): void {
 		}
 	}
 	CSS.highlights.set('find', others);
-	CSS.highlights.set('find-current', new Highlight(...current ? rangesOf(current.view, current.match) : []));
+	CSS.highlights.set('find-current', now);
+}
+
+/** Color what is drawn of a file near the screen. / Tô màu phần đã vẽ của một file gần màn hình. */
+function paint(view: FileView): void {
+	if (view.diff && near.has(view)) {
+		view.colors?.update(view.diff);
+	}
 }
 
 function finishRequest(view: FileView, patch: PagePatch | undefined, error = ''): void {
@@ -1343,6 +1370,9 @@ function finishRequest(view: FileView, patch: PagePatch | undefined, error = '')
 	loading--;
 	if (patch) {
 		view.patch = patch;
+		// They belong to the diff from before a refresh / Chúng thuộc diff của trước lần refresh
+		view.colors?.clear();
+		view.colors = undefined;
 		searchFile(view);
 		// The search loads files far from the screen; they are drawn when they come near
 		// Tìm kiếm tải cả file ở xa màn hình; khi tới gần thì mới vẽ
@@ -1351,7 +1381,7 @@ function finishRequest(view: FileView, patch: PagePatch | undefined, error = '')
 		}
 	} else {
 		view.failed = true;
-		setBody(view, element('p', 'note error', error));
+		setBody(view, notice('Cannot read this file.', openButton(view), error));
 	}
 	searchChanged();
 	requestNext();
@@ -1391,6 +1421,10 @@ function buttonFor({ patch, count, forced, file }: FileView): 'load' | 'open' | 
 	if (file.submodule) {
 		return undefined;
 	}
+	// Its preview loads like a diff / Ảnh xem trước được tải như diff
+	if (patch?.image || (!patch && count?.openOnly && file.image)) {
+		return undefined;
+	}
 	const known = patch ?? count;
 	if (known?.openOnly) {
 		return 'open';
@@ -1399,13 +1433,16 @@ function buttonFor({ patch, count, forced, file }: FileView): 'load' | 'open' | 
 }
 
 function buttonContent(view: FileView, kind: 'load' | 'open'): HTMLElement {
-	const box = element('p', 'note');
-	const button = element('button', 'button secondary', kind === 'load' ? 'Load diff' : 'Open');
+	const { image } = view.file;
+	if (kind === 'open') {
+		const limit = view.patch?.limit;
+		const text = limit === 'line' ? 'This file has a line that is too long to show here.'
+			: limit === 'size' ? `This ${image ? 'image' : 'diff'} is too large to show here.`
+			: 'This file type is not supported here.';
+		return notice(`${text} Open the file to view it.`, openButton(view));
+	}
+	const button = element('button', 'button', image ? 'Load preview' : 'Load diff');
 	button.addEventListener('click', () => {
-		if (kind === 'open') {
-			vscode.postMessage({ type: 'openFile', repo: view.repo, run: repos[view.repo].section.run, file: view.index });
-			return;
-		}
 		button.disabled = true;
 		button.textContent = 'Loading…';
 		view.patch = undefined;
@@ -1414,14 +1451,29 @@ function buttonContent(view: FileView, kind: 'load' | 'open'): HTMLElement {
 		// The button goes away, so keep the keyboard on the page / Nút sẽ biến mất, nên giữ bàn phím ở lại trang
 		scroller.focus({ preventScroll: true });
 	});
-	box.append(button);
+	return notice(image ? 'This image is large, so it is not loaded yet.' : 'This file is large, so its diff is not loaded yet. Press the button to see all of it.', button);
+}
+
+function openButton(view: FileView): HTMLButtonElement {
+	const button = element('button', 'button', 'Open');
+	button.addEventListener('click', () => vscode.postMessage({ type: 'openFile', repo: view.repo, run: repos[view.repo].section.run, file: view.index }));
+	return button;
+}
+
+/** Says why there is no diff, next to what the user can do. `detail` is an error from git. / Nói vì sao không có diff, cạnh việc người dùng làm được. `detail` là lỗi của git. */
+function notice(text: string, button?: HTMLButtonElement, detail = ''): HTMLElement {
+	const box = element('div', 'note notice');
+	box.append(element('span', '', text), ...(detail ? [element('span', 'error', detail)] : []), ...(button ? [button] : []));
 	return box;
 }
 
-function patchContent(view: FileView, { hunks, stale }: PagePatch, { base, head }: Target): HTMLElement {
+function patchContent(view: FileView, { hunks, stale, image }: PagePatch, { base, head }: Target): HTMLElement {
 	const { file } = view;
 	if (stale) {
 		return element('p', 'note', 'This file changed after it was listed. Press Refresh to see it.');
+	}
+	if (image) {
+		return imageView(image, layout, openButton(view));
 	}
 	if (file.submodule) {
 		return element('p', 'note', submoduleNote(hunks));
@@ -1432,7 +1484,10 @@ function patchContent(view: FileView, { hunks, stale }: PagePatch, { base, head 
 	if (hunks.length === 0) {
 		return element('p', 'note', 'No text changes.');
 	}
-	view.diff = new DiffView(hunks, layout, lineHeight, searchChanged);
+	view.diff = new DiffView(hunks, layout, lineHeight, () => {
+		searchChanged();
+		paint(view);
+	});
 	return view.diff.root;
 }
 
@@ -1456,18 +1511,20 @@ function submoduleNote(hunks: Hunk[]): string {
 function setBody(view: FileView, content: HTMLElement): void {
 	const place = view.outdated ? currentPlace() : undefined;
 	view.outdated = false;
+	view.colors?.clear();
 	if (view.diff?.root !== content) {
 		view.diff = undefined;
 	}
 	view.body.style.height = '';
 	view.body.replaceChildren(content);
+	paint(view);
 	if (place?.view === view) {
 		returnTo(place);
 	}
 }
 
 /** Guess the height so the scrollbar stays about right. / Đoán chiều cao để thanh cuộn gần đúng. */
-function reserveHeight({ box, body, count, outdated, collapsed }: FileView): void {
+function reserveHeight({ file, box, body, count, outdated, collapsed }: FileView): void {
 	if (collapsed || outdated) {
 		// Only a header, or still a diff with a real height / Chỉ có tiêu đề, hoặc vẫn còn diff với chiều cao thật
 		return;
@@ -1475,7 +1532,7 @@ function reserveHeight({ box, body, count, outdated, collapsed }: FileView): voi
 	const { added, deleted } = count ?? { added: 1, deleted: 0 };
 	const hunks = Math.min(MAX_GUESSED_HUNKS, Math.ceil((added + deleted) / HUNK_CHANGED_LINES));
 	const lines = layout === 'split' ? Math.max(added, deleted) : added + deleted;
-	const height = (lines + hunks * HUNK_EXTRA_LINES) * lineHeight;
+	const height = file.image ? IMAGE_HEIGHT : (lines + hunks * HUNK_EXTRA_LINES) * lineHeight;
 	body.style.height = `${height}px`;
 	// Used while the browser skips this file because it is off screen / Dùng khi trình duyệt bỏ qua file này vì nằm ngoài màn hình
 	box.style.containIntrinsicHeight = `auto ${height + headerHeight}px`;
@@ -1639,6 +1696,19 @@ window.addEventListener('message', ({ data }: MessageEvent<MessageToPage>) => {
 		case 'patchError':
 			finishRequest(repos[data.repo].files[data.file], undefined, data.message);
 			break;
+		case 'palette':
+			palette = data;
+			break;
+		case 'colors': {
+			const view = repos[data.repo].files[data.file];
+			// From before the theme changed; the right ones are on their way / Có từ trước khi đổi theme; màu đúng đang được gửi tới
+			if (view.patch && palette?.version === data.version) {
+				view.colors?.clear();
+				view.colors = new SyntaxColors(view.patch.hunks, data.hunks, palette.colors);
+				paint(view);
+			}
+			break;
+		}
 	}
 });
 new ResizeObserver(() => {
