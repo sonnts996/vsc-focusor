@@ -2,7 +2,7 @@
 
 All notable changes to the "focusor" extension will be documented in this file.
 
-## [Unreleased]
+## [0.2.1] - 2026-12-29
 
 ### Added
 - **Compare**: Each side can now be `HEAD`, the working tree, the staged changes, a branch, a remote branch, a tag or a commit, in any combination, such as a branch with a commit or the working tree with a branch.

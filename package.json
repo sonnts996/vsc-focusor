@@ -2,7 +2,7 @@
   "name": "focusor",
   "displayName": "Focusor",
   "description": "Compare changes across all your Git repositories in one tab — working tree, staged, branches, tags or commits — and focus on what changed",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "sonnts996",
   "engines": {
     "vscode": "^1.91.0"
